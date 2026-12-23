@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Skynet</string>
+    <string name="a11y_desc">Lets Skynet see which app is open, tap buttons (e.g. WhatsApp Send), and perform gestures like Back and swipes on your behalf.</string>
+</resources>

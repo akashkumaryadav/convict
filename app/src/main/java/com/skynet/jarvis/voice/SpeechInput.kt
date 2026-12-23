@@ -1,0 +1,89 @@
+package com.skynet.jarvis.voice
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import com.skynet.jarvis.core.Prefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+
+/**
+ * One-shot command recognition using Android's ON-DEVICE recognizer (no audio leaves the phone).
+ * Language comes from [Prefs.speechLang] ("en-IN" or "hi-IN"); on Android 14+ we also allow
+ * automatic switching between the two, which helps with Hinglish.
+ */
+class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun create(): SpeechRecognizer =
+        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        } else {
+            Log.w("Skynet", "On-device recognizer unavailable; falling back to default (offline preferred)")
+            SpeechRecognizer.createSpeechRecognizer(ctx)
+        }
+
+    private fun intent(lang: String = prefs.speechLang) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val both = arrayListOf("en-IN", "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, both)
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, both)
+        }
+    }
+
+    suspend fun listenOnce(): String? = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            val sr = create()
+            sr.setRecognitionListener(object : RecognitionListener {
+                private fun finish(text: String?) {
+                    if (cont.isActive) cont.resume(text)
+                    main.post { sr.destroy() }
+                }
+                override fun onResults(results: Bundle?) =
+                    finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
+                override fun onError(error: Int) {
+                    Log.d("Skynet", "speech error $error")
+                    finish(null)
+                }
+                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() = Unit
+                override fun onPartialResults(partialResults: Bundle?) = Unit
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            sr.startListening(intent())
+            cont.invokeOnCancellation { main.post { sr.destroy() } }
+        }
+    }
+
+    /** Asks the system to download offline speech packs for English (India) and Hindi. */
+    fun downloadLanguagePacks() {
+        if (Build.VERSION.SDK_INT < 33 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) return
+        main.post {
+            listOf("en-IN", "hi-IN").forEach { lang ->
+                val sr = SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                runCatching { sr.triggerModelDownload(intent(lang)) }
+                    .onFailure { Log.w("Skynet", "model download $lang failed", it) }
+                main.postDelayed({ sr.destroy() }, 5_000)
+            }
+        }
+    }
+}

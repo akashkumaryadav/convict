@@ -1,0 +1,68 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
+}
+
+android {
+    namespace = "com.skynet.jarvis"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.skynet.jarvis"
+        minSdk = 31          // Android 12+ (S25 Ultra ships Android 15)
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        // S25 Ultra is arm64 — skip the other 6 ABIs (cuts the APK by ~100 MB).
+        ndk { abiFilters += listOf("arm64-v8a") }
+    }
+
+    buildTypes {
+        release { isMinifyEnabled = false }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    // Model files must not be compressed so MediaPipe can memory-map them.
+    androidResources { noCompress += listOf("task", "tflite") }
+}
+
+dependencies {
+    // AndroidX basics
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+
+    // Local database (rules, memory, places, transactions)
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    // Wake word ("Convict") — offline keyword spotting
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
+
+    // On-device LLM (Gemma) + hand tracking
+    implementation("com.google.mediapipe:tasks-genai:0.10.24")
+    implementation("com.google.mediapipe:tasks-vision:0.10.20")
+
+    // Camera for gestures
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+
+    // Geofencing ("I'm at my regular shop")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    testImplementation("junit:junit:4.13.2")
+}

@@ -1,0 +1,167 @@
+# Skynet: a personal, on-device Jarvis for the Galaxy S25 Ultra
+
+Wake word **"Convict"**. Understands **English, Hindi and Hinglish**. All AI runs **on-device**:
+wake word, speech, the LLM and gestures. The internet is used for one thing only, downloading
+models, and every request is shown in the in-app **Internet log** (see [Privacy](#privacy)).
+Built for one user and sideloaded.
+
+```
+ Inputs                               Brain                              Hands
+ ──────                               ─────                              ─────
+ "Convict" + voice ─┐                                              ┌─► Call / WhatsApp reply & send
+ WhatsApp/SMS notif ┤   FastParser (instant)                       ├─► UPI payment (you approve w/ PIN)
+ Call state         ├─► └► on-device Gemma → JSON Rule ─► RuleEngine├─► Volume / media / Back / swipes
+ Bank SMS / UPI     │      (confirm by voice)          (always on) ├─► Open apps, speak, notify
+ Geofence / alarms  ┤                                              └─► Ledger + budget alerts
+ Hand gestures ─────┘──────────────────────────────────────────────────► GestureActions (per app)
+```
+
+**The key idea:** the LLM only *writes* rules ("WHEN mom messages → reply …"). A deterministic engine
+*runs* them, so automations are instant, reliable, and work without the model loaded.
+
+## What it can do
+
+| You say | What happens |
+|---|---|
+| "If mom messages today on WhatsApp, reply I'll call you at 8" | Rule: WhatsApp notification from Mom → reply through the notification's Reply action (works when the phone is locked), today only |
+| "Papa ko call karna jab meri call khatam ho" | Rule: call ends → wait 2.5 s → call Papa |
+| "I'm at my regular shop, pay 250" | Finds the nearest saved place → opens your UPI app with the payee and ₹250 filled in → **you** confirm with PIN/biometric |
+| "Har roz subah 7 baje Rahul aur Priya ko good morning bhejo" | Daily 7:00 alarm → LLM personalises each message → WhatsApp opens → Send is tapped. If the phone is locked, you get a one-tap notification instead |
+| "Alert me if I spend more than 3000 on food this week" | Every bank SMS / UPI notification is parsed into a local ledger. The rule fires once when the limit is crossed |
+| "Kitna kharcha hua is mahine?" | Spoken summary with your top categories |
+| "If Neha asks about dinner, politely say I'm busy" | Rule with an LLM-written reply in Neha's language (English/Hindi/Hinglish) |
+| "Remember boss is Rajesh Sharma" | Saves a nickname. "mom/mummy/maa/मम्मी" and "papa/dad/पापा" are already treated as synonyms |
+| "Gesture mode on" | Starts the front camera for hand gestures |
+| "What are my rules?" / "Cancel the Neha rule" | Manage automations by voice |
+
+Built-in, without any rule: alerts at **80% / 100% of your monthly budget**, an **unusual-day alert**
+(today > 2× your 90-day average), and a **"Pay here?" notification** when you arrive at a saved shop
+that has a UPI ID.
+
+### Gestures (front camera, MediaPipe Hands)
+
+| Gesture | Action |
+|---|---|
+| ✋ Open palm, hold ~0.4 s | **Arm** (short buzz). Stays armed 5 s after each gesture |
+| 🤏 Claw (like gripping a knob) + twist | Volume up (clockwise) / down, 15° per step |
+| ✋ Open palm, swipe **left** | Next: next reel/short, next track, next photo/page |
+| ✋ Open palm, swipe **right** | Back: Back, previous reel/track/photo |
+| 👍 Thumbs up, hold | Confirm the latest pending action (e.g. queued good-morning messages) |
+| ✊ Fist, hold ~1.2 s | Exit gesture mode |
+
+Per-app mappings live in `gestures/GestureActions.kt`. If directions feel reversed, use the
+"Flip" button in the app.
+
+## Setup
+
+### 1. Install
+- **Prebuilt APK:** copy `app-debug.apk` to the phone and tap it (allow "Install unknown apps").
+- **Or build it:** open this folder in Android Studio, or run `./gradlew assembleDebug`. The hand
+  model is fetched by `scripts/fetch_models.sh`, which must run before building.
+
+### 2. Models (in the app, section **0 · Models**)
+1. **⬇ Download wake-word model**: 36 MB, no login needed.
+2. **Gemma** (the brain) is free but license-gated:
+   - Tap **open license page** for the model you want and accept Google's license on Hugging Face.
+   - Tap **Open Hugging Face token page**, create a **Read** token, paste it in the app, then **Save token**.
+   - Tap **⬇ Gemma 3n E4B** (best Hindi/Hinglish, ~4.4 GB) or **E2B** (faster, ~3.1 GB). Use Wi-Fi.
+3. Downloads run in the background with a progress notification. **Pause** keeps the partial
+   file, and downloading again **resumes** where it stopped.
+4. **Alternatives:** paste any `.task` link into **custom model**, or download the file in Chrome
+   and use **📁 Import** (`.task` → LLM, Vosk `.zip` → wake word). Import needs no internet at all.
+
+Developer route: `scripts/fetch_models.sh` + `scripts/push_models.sh` push models over adb.
+
+### 3. Permissions (one-time)
+Tap through section **1 · Setup** top to bottom:
+- **Grant permissions**, then **background location** (choose "Allow all the time").
+- **Accessibility → Skynet → On.** On a sideloaded app, Android first shows *"Restricted setting"*.
+  Fix it in Settings → Apps → Skynet → ⋮ (top right) → **Allow restricted settings**, then try again.
+  The same applies to Notification access.
+- **Notification access**, **display over other apps**, **battery → Unrestricted**.
+- **Download offline speech** (English India + Hindi).
+- Samsung-specific: Settings → Battery → Background usage limits → make sure Skynet is **not** in
+  "Sleeping apps" / "Deep sleeping apps".
+- For spoken Hindi replies: Settings → General management → Text-to-speech → install the
+  **Hindi** voice.
+
+### 4. Teach it your world
+- **Who is who:** save "mom → Mummy", "papa → Papa", "boss → …".
+- **Places:** stand at your regular shop and save it with the **UPI ID from its QR code**
+  (scan with any UPI app; the ID looks like `name@ybl`). Do the same for office and home.
+- **Money:** set a monthly budget.
+
+### 5. Use it
+Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone services from starting at
+boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
+wait for the beep, and speak.
+
+## Model choices (all free, all on-device)
+
+| Job | Model | Size | Notes |
+|---|---|---|---|
+| Wake word | Vosk small en-IN, 2-word grammar | 36 MB | Keyword-spots "convict" |
+| Commands → text | Android on-device recognizer (en-IN / hi-IN) | system | Android 14+ also auto-switches between the two languages |
+| Brain | Gemma 3n E4B / E2B int4 via MediaPipe LLM Inference | 2–4 GB | Loaded on demand, unloaded after 3 idle minutes |
+| Hands | MediaPipe Hand Landmarker | 8 MB | ~5 fps idle scan, full rate once a hand is visible |
+| Voice out | Android TTS (en-IN / hi-IN) | system | |
+
+**Without the LLM installed,** the instant fast path still works: call X, X ko call karo, volume,
+pay N here, spending questions, remember, budget, gesture mode, list rules. Anything conditional
+("if / when / jab / every day") needs the LLM.
+
+## Privacy
+- **Processing:** voice, messages, contacts, transactions and camera frames are processed and
+  stored only on the phone.
+- **Internet use is limited to downloading models**, enforced at three levels:
+  1. **One gateway.** `net/Net.kt` is the only code that opens connections.
+     `NetworkIsolationTest` fails the build if network code appears anywhere else.
+  2. **Allowlist.** HTTPS only, to `huggingface.co`, `hf.co`, `alphacephei.com` and
+     `storage.googleapis.com`. Every redirect hop is checked, and anything else is blocked and logged.
+  3. **Internet log** (section 8). Every request is listed with time, host, path, status, bytes and
+     duration. Signed query strings are stripped, and your Hugging Face token is never logged.
+     Your token is sent only to `huggingface.co`, never to CDNs.
+- **Cross-check:** the log shows Android's own per-app traffic counter next to what Skynet logged.
+  Android's number is slightly higher (TLS and header overhead), but a big gap would mean
+  unlogged traffic.
+- **Caveat:** third-party libraries (MediaPipe, Vosk) are linked in. They don't use the network for
+  local models, but compiled library code can't be inspected the same way. The traffic
+  cross-check is how you'd catch it if one did.
+
+## Honest limits
+- **WhatsApp proactive send** (good-morning messages) needs the phone **unlocked**: it drives the
+  real UI. Otherwise you get a one-tap/👍 notification. *Replies* to incoming messages work while
+  locked. Keep volumes personal: WhatsApp may flag bulk automation.
+- **Payments always stop at your UPI PIN/biometric.** Some UPI apps cap or block intent payments to
+  personal (non-merchant) UPI IDs. Shop QR UPI IDs work best.
+- **Wake word:** Vosk keyword spotting gives some false triggers in noisy rooms. For best accuracy,
+  train a dedicated "Convict" model with [openWakeWord](https://github.com/dscripka/openWakeWord)
+  and swap it in behind `WakeWordDetector`'s `start()`/`stop()` API.
+- **Bank SMS formats vary.** `finance/TransactionParser.kt` covers common Indian formats and has
+  unit tests. Add your bank's format as a test case if something is missed.
+- **Gesture thresholds** (`GestureConfig`) are tuned on synthetic data. Expect to adjust
+  `openRatio` / `curledRatio` / `swipeMinDx` for your hand and lighting.
+- **Not yet built:** long-press side key to launch (requires `VoiceInteractionService`), an
+  accessibility-driven "do anything in any app" screen agent, scanning QR codes to save a shop's
+  UPI ID automatically.
+
+## Project map
+```
+app/src/main/java/com/skynet/jarvis/
+  core/      JarvisApp, Graph (wiring), EventBus, Memory (aliases), Lang (en/hi), Notifications
+  voice/     JarvisService (always-on), WakeWordDetector ("Convict"), SpeechInput, Speaker, VoiceSession
+  brain/     FastParser (instant), LlmBrain (Gemma), Prompts, RuleCompiler, CommandRouter
+  rules/     Rule model (JSON schema the LLM emits), RuleEngine, RuleStore, Scheduler, Describe
+  actions/   ActionExecutor, WhatsApp, Upi, JarvisAccessibilityService
+  events/    NotificationListener (+ReplyCache), CallMonitor, Places (geofences), receivers
+  finance/   TransactionParser, Ledger, BudgetWatcher, Finance
+  gestures/  GestureEngine (pure, tested), HandTracker (CameraX+MediaPipe), GestureActions, GestureService
+  models/    ModelManager (download/import/install), ModelDownloadService (background + progress)
+  net/       Net (the only network gateway), NetPolicy (allowlist), NetLog (internet log + traffic audit)
+  ui/        MainActivity (setup + control panel)
+```
+
+## Tests
+`./gradlew test`. Covers the transaction parser, the English/Hinglish fast parser, the gesture
+state machine (knob, swipe, arm, fist, thumbs-up), the network allowlist and redaction, and the
+network-isolation guard.

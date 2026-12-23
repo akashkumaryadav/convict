@@ -1,0 +1,84 @@
+package com.skynet.jarvis.core
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import com.skynet.jarvis.events.NotificationActionReceiver
+import com.skynet.jarvis.ui.MainActivity
+import java.util.concurrent.atomic.AtomicInteger
+
+object Notifications {
+    const val CH_STATUS = "status"
+    const val CH_ALERTS = "alerts"
+    const val ID_ONGOING = 1
+    const val ID_GESTURE = 2
+    private val nextId = AtomicInteger(100)
+
+    fun createChannels(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CH_STATUS, "Skynet status", NotificationManager.IMPORTANCE_LOW)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_ALERTS, "Skynet alerts", NotificationManager.IMPORTANCE_HIGH)
+        )
+    }
+
+    private fun openApp(ctx: Context) = PendingIntent.getActivity(
+        ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+    )
+
+    fun ongoing(ctx: Context, text: String): Notification =
+        Notification.Builder(ctx, CH_STATUS)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Skynet")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(openApp(ctx))
+            .build()
+
+    fun info(ctx: Context, text: String, title: String = "Skynet"): Int {
+        val id = nextId.incrementAndGet()
+        ctx.getSystemService(NotificationManager::class.java).notify(
+            id,
+            Notification.Builder(ctx, CH_ALERTS)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(openApp(ctx))
+                .build()
+        )
+        return id
+    }
+
+    /** Notification whose button runs a registered [PendingActions] entry (also confirmable with 👍 gesture). */
+    fun actionable(ctx: Context, text: String, buttonLabel: String, pendingId: Int) {
+        val id = nextId.incrementAndGet()
+        val pi = PendingIntent.getBroadcast(
+            ctx, pendingId,
+            Intent(ctx, NotificationActionReceiver::class.java)
+                .putExtra(NotificationActionReceiver.EXTRA_PENDING_ID, pendingId)
+                .putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        ctx.getSystemService(NotificationManager::class.java).notify(
+            id,
+            Notification.Builder(ctx, CH_ALERTS)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Skynet")
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .addAction(Notification.Action.Builder(null, buttonLabel, pi).build())
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    fun cancel(ctx: Context, id: Int) = ctx.getSystemService(NotificationManager::class.java).cancel(id)
+}

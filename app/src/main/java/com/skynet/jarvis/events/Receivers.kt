@@ -1,0 +1,78 @@
+package com.skynet.jarvis.events
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.provider.Telephony
+import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofencingEvent
+import com.skynet.jarvis.core.Event
+import com.skynet.jarvis.core.Notifications
+import com.skynet.jarvis.core.PendingActions
+import com.skynet.jarvis.core.dispatchAsync
+import com.skynet.jarvis.rules.Trigger
+
+/** Bank SMS → spending ledger (and SMS rules). */
+class SmsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        val from = parts.firstOrNull()?.originatingAddress.orEmpty()
+        val body = parts.joinToString("") { it.messageBody.orEmpty() }
+        dispatchAsync {
+            finance.ingest(body, "sms:$from")
+            events.dispatch(Event.SmsReceived(from, body))
+        }
+    }
+}
+
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getStringExtra(EXTRA_RULE_ID) ?: return
+        dispatchAsync { events.dispatch(Event.TimeFired(id)) }
+    }
+
+    companion object { const val EXTRA_RULE_ID = "rule_id" }
+}
+
+class GeofenceReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val ev = GeofencingEvent.fromIntent(intent) ?: return
+        if (ev.hasError() || ev.geofenceTransition != Geofence.GEOFENCE_TRANSITION_ENTER) return
+        val names = ev.triggeringGeofences.orEmpty().map { it.requestId }
+        dispatchAsync { names.forEach { events.dispatch(Event.PlaceEntered(it)) } }
+    }
+}
+
+/** Runs a queued [PendingActions] item when you tap its notification button. */
+class NotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(EXTRA_PENDING_ID, -1)
+        Notifications.cancel(context, intent.getIntExtra(EXTRA_NOTIF_ID, -1))
+        val job = PendingActions.take(id) ?: run {
+            Notifications.info(context, "That action expired (Skynet restarted). Ask again.")
+            return
+        }
+        dispatchAsync { job() }
+    }
+
+    companion object {
+        const val EXTRA_PENDING_ID = "pending_id"
+        const val EXTRA_NOTIF_ID = "notif_id"
+    }
+}
+
+/**
+ * Android 14+ forbids starting a microphone foreground service from boot,
+ * so we restore alarms/geofences and ask you to tap once to start listening.
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        dispatchAsync {
+            ruleStore.all().forEach { r -> (r.trigger as? Trigger.Time)?.let { scheduler.schedule(r.id, it) } }
+            places.registerAll()
+            Notifications.info(app, "Tap to start listening for \"Convict\".")
+        }
+    }
+}

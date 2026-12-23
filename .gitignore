@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+.claude/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+# Large on-device models — fetched by scripts/fetch_models.sh, never committed
+/models/
+app/src/main/assets/*.task
