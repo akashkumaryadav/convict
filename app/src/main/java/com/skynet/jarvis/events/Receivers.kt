@@ -79,6 +79,7 @@ class BootReceiver : BroadcastReceiver() {
         dispatchAsync {
             ruleStore.all().forEach { r -> (r.trigger as? Trigger.Time)?.let { scheduler.schedule(r.id, it) } }
             places.registerAll()
+            com.skynet.jarvis.suggest.SuggestionEngine.refresh("boot") // re-arms the suggestion alarm
             Notifications.info(app, "Tap to start listening for \"Convict\".")
         }
     }

@@ -9,6 +9,8 @@ import com.skynet.jarvis.os.Cmd
 import com.skynet.jarvis.os.Grammar
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Rule
+import com.skynet.jarvis.rules.RoutinePhrases
+import com.skynet.jarvis.rules.Trigger
 
 /**
  * Instant, LLM-free handling of common one-shot commands (English, Roman Hinglish, Devanagari Hindi).
@@ -102,6 +104,10 @@ object FastParser {
             if (Lang.isDevanagari(w)) w.dropLast(2) + " को" else w.dropLast(2) + " ko"
         }
         if (text.isEmpty()) return null
+        // "when I say movie night, open YouTube and …" / "jab main bolu X to …": a spoken-trigger routine,
+        // its steps parsed by this same chain grammar (all of them, or the LLM gets the sentence).
+        RoutinePhrases.parseDefinition(text) { steps -> parse(steps)?.takeIf { it.trigger is Trigger.Now }?.actions }
+            ?.let { return it }
         // A sentence cut by a pause arrives in pieces: "and search for MKBHD" — the leading connector goes.
         leadingConnector.find(text)?.let { m -> if (m.range.last + 1 < text.length) return parse(text.substring(m.range.last + 1)) }
         if (!hasConnector(text)) return parseOne(text)

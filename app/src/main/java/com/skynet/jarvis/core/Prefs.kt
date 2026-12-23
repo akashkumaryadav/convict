@@ -174,4 +174,30 @@ class Prefs(context: Context) {
     var preferredAddress: String
         get() = sp.getString("preferred_address", "")!!
         set(v) = sp.edit().putString("preferred_address", v.trim().take(24)).apply()
+
+    // ── Proactive suggestions (suggest/) ──
+
+    /** "For you" cards on Home, learned on the phone from what you do. */
+    var proactiveCards: Boolean
+        get() = sp.getBoolean("proactive_cards", true)
+        set(v) = sp.edit().putBoolean("proactive_cards", v).apply()
+
+    /** Quiet heads-up notifications for time-sensitive suggestions (max 3 a day, never in quiet hours). */
+    var proactiveNotifications: Boolean
+        get() = sp.getBoolean("proactive_notifications", true)
+        set(v) = sp.edit().putBoolean("proactive_notifications", v).apply()
+
+    /** Opt-in: read upcoming calendar events to offer Do Not Disturb before meetings. Off by default. */
+    var suggestCalendar: Boolean
+        get() = sp.getBoolean("suggest_calendar", false)
+        set(v) = sp.edit().putBoolean("suggest_calendar", v).apply()
+
+    /** Quiet hours for suggestion notifications, minutes of the day (default 23:00–07:00). */
+    var quietStartMin: Int
+        get() = sp.getInt("quiet_start_min", 23 * 60).coerceIn(0, 1439)
+        set(v) = sp.edit().putInt("quiet_start_min", v.coerceIn(0, 1439)).apply()
+
+    var quietEndMin: Int
+        get() = sp.getInt("quiet_end_min", 7 * 60).coerceIn(0, 1439)
+        set(v) = sp.edit().putInt("quiet_end_min", v.coerceIn(0, 1439)).apply()
 }

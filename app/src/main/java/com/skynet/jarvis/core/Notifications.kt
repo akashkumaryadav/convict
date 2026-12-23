@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object Notifications {
     const val CH_STATUS = "status"
     const val CH_ALERTS = "alerts"
+    const val CH_SUGGEST = "suggestions"
     const val ID_ONGOING = 1
     const val ID_GESTURE = 2
     private val nextId = AtomicInteger(100)
@@ -28,6 +29,14 @@ object Notifications {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_ALERTS, "Skynet alerts", NotificationManager.IMPORTANCE_HIGH)
+        )
+        // Proactive suggestions: a quiet heads-up (no sound, no vibration). Max 3 a day, see suggest/.
+        nm.createNotificationChannel(
+            NotificationChannel(CH_SUGGEST, "Skynet suggestions", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Suggestions learned on this phone from what you do. Never more than 3 a day."
+                setSound(null, null)
+                enableVibration(false)
+            }
         )
     }
 

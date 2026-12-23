@@ -9,6 +9,16 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class GrammarTest {
+    @Test fun doNotDisturb() {
+        for (u in listOf("turn on do not disturb", "do not disturb on", "DND on", "dnd chalu karo", "enable DND",
+            "do not disturb", "डीएनडी चालू करो", "डू नॉट डिस्टर्ब ऑन")) {
+            assertEquals(u, Cmd.System("dnd_on"), Grammar.parseDevice(u))
+        }
+        for (u in listOf("turn off do not disturb", "DND off", "dnd band karo", "disable dnd", "डीएनडी बंद करो")) {
+            assertEquals(u, Cmd.System("dnd_off"), Grammar.parseDevice(u))
+        }
+    }
+
     @Test fun compoundGoalSteps() {
         assertEquals(
             listOf(Cmd.Search("lofi", "YouTube"), Cmd.Tap("the first video")),

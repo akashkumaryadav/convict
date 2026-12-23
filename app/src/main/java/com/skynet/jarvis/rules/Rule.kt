@@ -25,6 +25,8 @@ data class Rule(
     /** "today" | "tomorrow" | "week" | null (forever). Converted to [expiresAt] when saved. */
     val validFor: String? = null,
     val expiresAt: Long? = null,
+    /** Off = kept but never fires (routines can be paused from the Rules tab). Absent in old JSON → on. */
+    val enabled: Boolean = true,
 )
 
 @Serializable
@@ -49,6 +51,13 @@ sealed interface Trigger {
     /** Fires (at most once per period) when spending crosses [over]. period: "today" | "week" | "month". */
     @Serializable @SerialName("spend")
     data class Spend(val over: Double, val period: String = "month", val category: String? = null) : Trigger
+
+    /**
+     * A spoken routine: saying any of [phrases] ("movie night", "मूवी नाइट") runs the actions in order.
+     * Matched before the normal command grammar — see [com.skynet.jarvis.rules.Routines].
+     */
+    @Serializable @SerialName("phrase")
+    data class Phrase(val phrases: List<String>) : Trigger
 }
 
 @Serializable
@@ -100,7 +109,7 @@ sealed interface Action {
     /**
      * command: "back" | "home" | "recents" | "notifications" | "quick_settings" | "dismiss_notifications" |
      * "screenshot" | "lock" | "power_menu" | "split_screen" | "flashlight_on" | "flashlight_off" |
-     * "mute" | "unmute" | "wifi" | "bluetooth" | "volume_panel" | "settings".
+     * "mute" | "unmute" | "wifi" | "bluetooth" | "volume_panel" | "settings" | "dnd_on" | "dnd_off".
      */
     @Serializable @SerialName("system")
     data class SystemCmd(val command: String) : Action

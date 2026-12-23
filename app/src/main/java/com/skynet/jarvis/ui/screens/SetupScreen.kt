@@ -70,6 +70,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         peopleCard(root)
         placesCard(root)
         preferencesCard(root)
+        suggestionsCard(root)
         batteryCard(root)
         accessLogCard(root)
         privacyCard(root)
@@ -122,6 +123,10 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         actionRow(NotificationManagerCompat.getEnabledListenerPackages(host).contains(host.packageName),
             "Notification access", "See WhatsApp messages & UPI alerts", "Open") {
             host.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        actionRow(host.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted,
+            "Do Not Disturb access", "“DND on/off” commands and routines", "Open") {
+            host.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
         }
         actionRow(Settings.canDrawOverlays(host), "Display over apps", "Open apps from the background", "Open") {
             host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${host.packageName}")))
@@ -379,6 +384,51 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             }
         }
         muted("Off by default: your voice never leaves the phone.", 0)
+    }
+
+    /** Setup → Proactive suggestions: what Skynet may suggest, when, and how loudly. All learned on the phone. */
+    private fun suggestionsCard(root: LinearLayout) = root.card {
+        val prefs = g.prefs
+        val engine = com.skynet.jarvis.suggest.SuggestionEngine
+        label("Proactive suggestions")
+        muted("Skynet notices what you do at similar times (only commands you give it, stored on this phone) and offers to do it — " +
+            "always with the reason. Nothing leaves the phone.")
+        text("Cards on Home", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On", "Off"), if (prefs.proactiveCards) 0 else 1) { prefs.proactiveCards = it == 0; scope.launch { engine.refresh("setup") } }
+        text("Notifications", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On — max 3 a day", "Off"), if (prefs.proactiveNotifications) 0 else 1) {
+            prefs.proactiveNotifications = it == 0; scope.launch { engine.refresh("setup") }
+        }
+        text("Quiet hours (no suggestion notifications)", 14f, Neo.TEXT, Neo.medium)
+        val presets = listOf(23 * 60 to 7 * 60, 22 * 60 to 7 * 60, 0 to 8 * 60, 21 * 60 to 9 * 60)
+        fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+        val cur = presets.indexOf(prefs.quietStartMin to prefs.quietEndMin)
+        chips(presets.map { "${hm(it.first)}–${hm(it.second)}" }, cur) { i ->
+            prefs.quietStartMin = presets[i].first; prefs.quietEndMin = presets[i].second
+            scope.launch { engine.refresh("setup") }
+        }
+        text("Calendar", 14f, Neo.TEXT, Neo.medium)
+        val calOn = prefs.suggestCalendar && host.has(Manifest.permission.READ_CALENDAR)
+        chips(listOf("Off", "On — offer Do Not Disturb before meetings"), if (calOn) 1 else 0) { i ->
+            if (i == 1) host.withPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) {
+                prefs.suggestCalendar = true
+                Audit.record(Category.OTHER, "You allowed: calendar for meeting suggestions", dedupeMs = 0)
+                scope.launch { engine.refresh("setup") }
+            } else {
+                prefs.suggestCalendar = false
+                scope.launch { engine.refresh("setup") }
+            }
+        }
+        muted("Off by default. Reads only start and end times of the next few hours' events, on the phone.", 12)
+        val blocked = engine.neverCount()
+        if (blocked > 0) pop("Show $blocked blocked suggestion(s) again", Style.SECONDARY, compact = true) {
+            engine.resetNever(); host.toast("Blocked suggestions can appear again")
+        }
+        pop("Forget what Skynet learned", Style.SECONDARY, compact = true, bottomDp = 0) {
+            host.confirm("Forget learned habits?", "Deletes Skynet's on-device activity log used for suggestions. Your rules and routines stay.", "Forget") {
+                engine.forgetLearned(); host.toast("Forgotten")
+            }
+        }
     }
 
     private fun privacyCard(root: LinearLayout) = root.card {

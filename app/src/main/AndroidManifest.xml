@@ -37,6 +37,11 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- "Do not disturb on/off" (os/DeviceControl): the owner grants access in Settings (Setup → checklist). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Optional, opt-in (Setup → Proactive suggestions → Calendar, off by default): meeting start/end times
+         for "Do Not Disturb until 11:30?". Read on the phone only; nothing is stored or sent. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -192,6 +197,7 @@
         <receiver android:name=".events.AlarmReceiver" android:exported="false" />
         <receiver android:name=".events.GeofenceReceiver" android:exported="false" />
         <receiver android:name=".events.NotificationActionReceiver" android:exported="false" />
+        <receiver android:name=".suggest.SuggestionReceiver" android:exported="false" />
 
         <receiver android:name=".events.BootReceiver" android:exported="true">
             <intent-filter>
