@@ -25,6 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import com.skynet.jarvis.core.ContactRef
 import com.skynet.jarvis.core.JarvisApp
+import com.skynet.jarvis.core.KillSwitch
 import com.skynet.jarvis.models.ModelDownloadService
 import com.skynet.jarvis.models.ModelOption
 import com.skynet.jarvis.net.NetConsent
@@ -137,6 +138,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         go(intent?.getIntExtra(EXTRA_TAB, TAB_HOME) ?: TAB_HOME)
+        if (KillSwitch.isOff(this)) offerTurnOn()
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -151,6 +153,28 @@ class MainActivity : ComponentActivity() {
             val p = Neo.dp(context, 10); setPadding(p, Neo.dp(context, 6), p, Neo.dp(context, 6))
         }
         addView(statusPill)
+        addView(android.widget.ImageView(context).apply {
+            setImageResource(com.skynet.jarvis.R.drawable.ic_power); contentDescription = "Kill switch"
+            val p = Neo.dp(context, 8); setPadding(p, p, 0, p)
+            setOnClickListener { askKill() }
+        }, LinearLayout.LayoutParams(Neo.dp(context, 40), Neo.dp(context, 40)))
+    }
+
+    /** Kill switch: stops everything and exits; see core/KillSwitch. Also a Quick Settings tile. */
+    fun askKill() = confirm("Turn Skynet completely off?",
+        "Stops listening, gestures, downloads, alarms, place triggers and the AI model, and disables " +
+            "everything that could wake Skynet (boot, SMS, notifications, accessibility). Uses no battery until you turn it on again. " +
+            "Your rules, people, places and history are kept.\n\nTip: add the “Skynet” Quick Settings tile for one-tap on/off.",
+        "Turn off") { lifecycleScope.launch { finishAndRemoveTask(); KillSwitch.turnOff(this@MainActivity) } }
+
+    private fun offerTurnOn() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Skynet is off")
+            .setMessage("Nothing is running and nothing can wake it. Turn it back on? Whatever was running before (listening, gestures) restarts.")
+            .setCancelable(false)
+            .setPositiveButton("Turn on") { _, _ -> lifecycleScope.launch { KillSwitch.turnOn(this@MainActivity); toast("Skynet is on"); current?.onShown() } }
+            .setNegativeButton("Keep off") { _, _ -> finishAndRemoveTask() }
+            .show()
     }
 
     private fun bottomBar(): View = LinearLayout(this).apply {
