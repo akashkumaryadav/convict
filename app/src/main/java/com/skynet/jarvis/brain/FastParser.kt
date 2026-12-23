@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.brain
 
+import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.os.Cmd
 import com.skynet.jarvis.os.Grammar
 import com.skynet.jarvis.rules.Action
@@ -24,6 +25,16 @@ object FastParser {
 
     private val volUp = Regex("\\b(volume|awaaz|aawaz|awaz)\\b.*\\b(up|increase|badhao|badha|tez|zyada|louder)\\b", ic)
     private val volDown = Regex("\\b(volume|awaaz|aawaz|awaz)\\b.*\\b(down|decrease|kam|dheere|dheema|lower)\\b", ic)
+    // Devanagari: no \\b in Java regex, and nukta forms vary (ढ़ vs ढ + ़), so match on [denukta] text.
+    private val volUpHi = Regex("(?:वॉल्यूम|वोल्यूम|आवाज).*(?:बढाओ|बढा दो|बढाइए|तेज|ज्यादा|ऊपर)")
+    private val volDownHi = Regex("(?:वॉल्यूम|वोल्यूम|आवाज).*(?:कम|धीमी|धीमा|धीरे|नीचे)")
+    private fun denukta(s: String): String = buildString(s.length) {
+        for (c in s) when (c) {
+            '\u093C' -> Unit
+            in '\u0958'..'\u095F' -> append("कखगजडढफय"[c - '\u0958'])
+            else -> append(c)
+        }
+    }
     private val gestureOn = Regex("\\bgesture(s)?\\b.*\\b(on|start|enable|chalu|shuru)\\b", ic)
     private val gestureOff = Regex("\\bgesture(s)?\\b.*\\b(off|stop|disable|band)\\b", ic)
     private val callNow = Regex("^(?:call|phone|dial)\\s+(.+?)(?:\\s+(?:now|abhi))?$", ic)
@@ -57,7 +68,83 @@ object FastParser {
         "health" to listOf("health", "medicine", "dawai", "doctor", "pharmacy"),
     )
 
+    // ───────────────────────────── chained commands ─────────────────────────────
+    /** Words that join two commands in one breath. Longest alternatives first. */
+    private val connector = Regex(
+        "\\s*,\\s*(?:(?:and then|and|then|aur phir|aur fir|phir|fir|और फिर|फिर|और)\\s+)?" +
+            "|\\s+(?:and then|and after that|after that|and also|then|and|aur phir|aur fir|uske baad|us ke baad|iske baad|" +
+            "phir|fir|aur|और फिर|उसके बाद|उस के बाद|इसके बाद|फिर|और|तब)\\s+",
+        ic,
+    )
+    private val danglingConnector = Regex(
+        "(?:\\s|^)(?:and|then|and then|aur|phir|fir|after|uske|uske baad|और|फिर|उसके|उसके बाद)$|,$", ic,
+    )
+    /** Hindi "Hinglish" pronoun contractions → "us ko" so the "X ko call karo" patterns see a name slot. */
+    private val pronounKo = Regex("(?<![\\p{L}])(usko|unko|isko|inko|उसको|उनको|इसको|इनको)(?![\\p{L}])", ic)
+
+    /** True if the text could be several commands joined by and/then/phir/aur/और… */
+    fun hasConnector(text: String): Boolean = connector.containsMatchIn(text.trim())
+
+    /** A partial that ends in "and" / "phir" / "," — the speaker isn't finished yet (no early commit). */
+    fun endsWithConnector(text: String): Boolean = danglingConnector.containsMatchIn(text.trim().trimEnd('.', '!', '?'))
+
+    /**
+     * One utterance → one rule. Several commands joined by and/then/phir/aur/और… become one rule with
+     * several actions, in order — but ONLY when every part is understood here; otherwise the whole
+     * sentence is kept (and goes to the LLM if needed). Message text is never split: a message clause
+     * whose text runs to the end of the sentence ("tell mom I'm coming and bring milk") must be last.
+     */
     fun parse(input: String): Rule? {
+        val text = pronounKo.replace(input.trim().trimEnd('.', '!', '?', '।')) { m ->
+            val w = m.value
+            if (Lang.isDevanagari(w)) w.dropLast(2) + " को" else w.dropLast(2) + " ko"
+        }
+        if (text.isEmpty()) return null
+        if (!hasConnector(text)) return parseOne(text)
+        // A pure in-app goal ("open youtube and search lofi", "in YouTube search X and play the first video")
+        // keeps the existing single-action form.
+        if (!conditional.containsMatchIn(text) && Grammar.parseGoal(text) != null) {
+            parseOne(text)?.takeUnless { greedy(it) }?.let { return it }
+        }
+        chain(text)?.let { return it }
+        return parseOne(text)?.takeUnless { greedy(it) }
+    }
+
+    /** Shortest-clause-first split where every clause parses; null if there's no split into ≥ 2 parts. */
+    private fun chain(text: String): Rule? {
+        val parts = connector.split(text).map { it.trim() }
+        if (parts.size < 2 || parts.any { it.isEmpty() }) return null
+        val seps = connector.findAll(text).map { it.value }.toList()
+        fun join(i: Int, j: Int) = buildString {
+            for (k in i until j) { append(parts[k]); if (k < j - 1) append(seps.getOrElse(k) { " " }) }
+        }
+        fun go(i: Int): List<Action>? {
+            if (i == parts.size) return emptyList()
+            for (j in i + 1..parts.size) {
+                val clause = join(i, j)
+                val rule = parseOne(clause) ?: continue
+                // A keyword match ("volume … up") that spans a connector swallowed another command.
+                if (j - i > 1 && greedy(rule)) continue
+                // A message whose text isn't closed by a verb ("tell mom <text>") owns the rest of the sentence.
+                if (j < parts.size && rule.actions.any { it is Action.SendMessage } && !sayHi.matches(clause)) continue
+                val rest = go(j) ?: continue
+                return rule.actions + rest
+            }
+            return null
+        }
+        val actions = go(0) ?: return null
+        if (actions.size < 2) return null
+        return Rule(actions = actions)
+    }
+
+    /** Matches found anywhere in the sentence — unsafe to trust when it spans several commands. */
+    private fun greedy(rule: Rule): Boolean = rule.actions.singleOrNull().let { a ->
+        a is Action.Volume || a is Action.GestureMode ||
+            (a is Action.SystemCmd && a.command.startsWith("flashlight"))
+    }
+
+    /** One command (no splitting). */
+    private fun parseOne(input: String): Rule? {
         val text = input.trim().trimEnd('.', '!', '?')
         val now = { a: Action -> Rule(actions = listOf(a)) }
 
@@ -72,8 +159,8 @@ object FastParser {
         // Device commands first: "phone lock karo" must not become a call to "lock karo".
         Grammar.parseDevice(text)?.let { c -> deviceAction(c)?.let { return now(it) } }
 
-        if (volUp.containsMatchIn(text)) return now(Action.Volume(+2))
-        if (volDown.containsMatchIn(text)) return now(Action.Volume(-2))
+        if (volUp.containsMatchIn(text) || volUpHi.containsMatchIn(denukta(text))) return now(Action.Volume(+2))
+        if (volDown.containsMatchIn(text) || volDownHi.containsMatchIn(denukta(text))) return now(Action.Volume(-2))
 
         remember.find(text)?.let { return now(Action.Remember(it.groupValues[1].trim(), it.groupValues[2].trim())) }
         cancelRule.find(text)?.let { return now(Action.CancelRule(it.groupValues[1].trim())) }

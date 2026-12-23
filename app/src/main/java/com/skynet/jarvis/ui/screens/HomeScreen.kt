@@ -52,7 +52,11 @@ class HomeScreen(host: MainActivity) : Screen(host) {
         pop("Gesture map", Style.SECONDARY, compact = true, bottomDp = 22) { host.openGestures() }
         scope.launch {
             while (isActive) {
-                listen.label = if (JarvisService.running) "● Listening — tap to stop" else "○ Not listening — tap to start"
+                listen.label = when {
+                    !JarvisService.running -> "○ Not listening — tap to start"
+                    com.skynet.jarvis.voice.VoiceSession.conversationOpen -> "● Conversation open — just speak"
+                    else -> "● Listening — tap to stop"
+                }
                 gestures.label = if (GestureService.running) "✋ Gestures on — tap to stop" else "✋ Gestures off — tap to start"
                 delay(700)
             }

@@ -44,6 +44,27 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("allow_cloud_speech", false)
         set(v) = sp.edit().putBoolean("allow_cloud_speech", v).apply()
 
+    /**
+     * Conversation mode: after Skynet answers, keep listening for a follow-up without the wake word
+     * until [conversationWindowMs] of silence, or "bas / thanks / that's all".
+     */
+    var conversationMode: Boolean
+        get() = sp.getBoolean("conversation_mode", true)
+        set(v) = sp.edit().putBoolean("conversation_mode", v).apply()
+
+    /** How long the follow-up window waits for you to start speaking (3–15 s, default 7 s). */
+    var conversationWindowMs: Long
+        get() = sp.getLong("conversation_window_ms", 7_000L).coerceIn(3_000L, 15_000L)
+        set(v) = sp.edit().putLong("conversation_window_ms", v.coerceIn(3_000L, 15_000L)).apply()
+
+    /**
+     * Off by default: while music/video is playing the follow-up window is skipped, because the mic
+     * would hear the media and could act on song lyrics. Say the wake word instead.
+     */
+    var conversationDuringMedia: Boolean
+        get() = sp.getBoolean("conversation_during_media", false)
+        set(v) = sp.edit().putBoolean("conversation_during_media", v).apply()
+
     /** Display name of the installed LLM. */
     var llmName: String
         get() = sp.getString("llm_name", "")!!

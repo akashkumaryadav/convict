@@ -19,5 +19,10 @@ class VoiceSessionTest {
         assertTrue(VoiceSession.fastUnderstood("volume badhao"))
         assertFalse(VoiceSession.fastUnderstood("call papa when"))
         assertFalse(VoiceSession.fastUnderstood("if mom messages"))
+        // Chains: a pause after "and"/"phir" waits for the next command; a chain with a call waits too.
+        assertFalse(VoiceSession.fastUnderstood("torch on and"))
+        assertFalse(VoiceSession.fastUnderstood("youtube kholo phir"))
+        assertTrue(VoiceSession.fastUnderstood("torch on aur volume badhao"))
+        assertFalse(VoiceSession.fastUnderstood("torch on and call papa"))
     }
 }

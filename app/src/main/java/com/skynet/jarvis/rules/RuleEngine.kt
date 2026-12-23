@@ -43,6 +43,10 @@ class RuleEngine(
         return null
     }
 
+    /** One step of a chained "now" command; see [ActionExecutor.runStep]. */
+    suspend fun runStep(a: Action, lang: String, settle: Boolean): ActionExecutor.StepResult =
+        executor.runStep(a, ActionContext(lang = lang), settle)
+
     private fun normalize(rule: Rule): Rule {
         val zone = ZoneId.systemDefault()
         val endOf = { d: LocalDate -> d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1 }

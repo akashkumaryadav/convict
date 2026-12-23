@@ -88,6 +88,54 @@ class ActionExecutor(
         return out.joinToString(" ").ifBlank { null }
     }
 
+    /** Result of one step of a chained command. */
+    data class StepResult(val ok: Boolean, val spoken: String?)
+
+    /**
+     * Runs ONE action and reports whether it worked (chained commands stop at the first failure).
+     * With [settle], waits for the action to take effect before returning — e.g. after opening an app,
+     * until it is in the foreground (time-boxed), so the next step ("search lofi") acts inside it.
+     */
+    suspend fun runStep(a: Action, ac: ActionContext, settle: Boolean): StepResult = try {
+        val o = outcome(a)
+        val r = if (o != null) StepResult(o.ok, say(o, ac)) else StepResult(true, run(a, ac))
+        DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${Describe.action(a)}${r.spoken?.let { " → $it" } ?: ""}")
+        if (r.ok && settle) settleAfter(a)
+        r
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Log.e("Skynet", "step failed: $a", e)
+        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${e.message}")
+        StepResult(false, Lang.t(ac.lang, "Couldn't ${Describe.action(a)}: ${e.message}", "यह नहीं हो पाया: ${Describe.action(a)}"))
+    }
+
+    private suspend fun settleAfter(a: Action) {
+        when (a) {
+            is Action.OpenApp -> if (a.query == null && Screen.available) {
+                val pkg = (apps.apps.resolve(a.name) as? com.skynet.jarvis.os.Resolved.App)?.entry?.pkg ?: return
+                val t0 = android.os.SystemClock.elapsedRealtime()
+                val fg = Screen.waitForApp(pkg, 4_000) != null
+                DebugLog.log("ACTION", "${if (fg) "in front" else "not in front (timed out)"}: $pkg after ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+            }
+            is Action.Tap, is Action.SystemCmd, is Action.Scroll, is Action.TypeText, is Action.ScreenAct ->
+                kotlinx.coroutines.delay(ScreenAgent.SETTLE_MS)
+            else -> Unit
+        }
+    }
+
+    /** App/device actions report success/failure as an [Outcome]; null for the rest. */
+    private suspend fun outcome(a: Action): Outcome? = when (a) {
+        is Action.OpenApp -> apps.open(a.name, a.query)
+        is Action.Tap -> apps.tap(a.target)
+        is Action.TypeText -> apps.type(a.text, a.submit)
+        is Action.Scroll -> apps.scroll(a.direction)
+        is Action.Media -> apps.media(a.command)
+        is Action.SystemCmd -> apps.system(a.command)
+        is Action.ScreenAct -> screenAgent.run(a.goal)
+        else -> null
+    }
+
     private suspend fun run(a: Action, ac: ActionContext): String? = when (a) {
         is Action.Reply -> reply(a, ac)
         is Action.Call -> call(a.contact, ac)

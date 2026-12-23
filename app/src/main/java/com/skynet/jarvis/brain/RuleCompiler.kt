@@ -29,8 +29,9 @@ class RuleCompiler(
     suspend fun compileRaw(utterance: String): Pair<String?, Rule?> =
         compileDetailed(utterance).let { it.raw to it.rule }
 
-    suspend fun compileDetailed(utterance: String): Compiled {
-        val dynamic = Prompts.compileDynamic(utterance, memory.summary(), places.names().ifEmpty { "(none)" })
+    /** @param context conversation context line ([SessionContext.promptHint]) for follow-up turns. */
+    suspend fun compileDetailed(utterance: String, context: String? = null): Compiled {
+        val dynamic = Prompts.compileDynamic(utterance, memory.summary(), places.names().ifEmpty { "(none)" }, context = context)
         var res = llm.generateJson(dynamic) ?: return Compiled(null, null, null)
         var rule = res.raw?.let { parse(it) }?.let { fixTrigger(utterance, it) }
         // A cloned (prefix-cached) session that produced garbage: don't trust cloning again.

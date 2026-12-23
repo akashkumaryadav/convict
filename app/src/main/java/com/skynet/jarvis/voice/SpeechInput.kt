@@ -108,8 +108,16 @@ class SpeechInput(
      * Listens for one utterance.
      * @param earlyAccept if a partial hypothesis satisfies this and is unchanged for [stableMs],
      *   it is returned right away (no waiting for end-of-speech silence / final result).
+     * @param noSpeechTimeoutMs if nobody starts speaking within this time, stop and return null
+     *   ([lastError] = [ERROR_WINDOW_CLOSED]). Used by the conversation follow-up window.
+     * @param purpose label for the expected-microphone marker in the access log.
      */
-    suspend fun listen(earlyAccept: ((String) -> Boolean)?, stableMs: Long = STABLE_MS): String? =
+    suspend fun listen(
+        earlyAccept: ((String) -> Boolean)?,
+        stableMs: Long = STABLE_MS,
+        noSpeechTimeoutMs: Long? = null,
+        purpose: String = "Voice command",
+    ): String? =
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 lastError = null
@@ -119,16 +127,19 @@ class SpeechInput(
                     return@suspendCancellableCoroutine
                 }
                 // Expected-mic marker: the access log flags mic use outside these as suspicious.
-                Audit.expect(Category.MICROPHONE, "Voice command")
+                Audit.expect(Category.MICROPHONE, purpose)
                 var done = false
+                var heardSomething = false
                 var lastPartial: String? = null
                 var commit: Runnable? = null
+                var silenceCutoff: Runnable? = null
 
                 fun finish(text: String?, healthy: Boolean, stop: Boolean) {
                     if (done) return
                     done = true
-                    Audit.unexpect(Category.MICROPHONE, "Voice command")
+                    Audit.unexpect(Category.MICROPHONE, purpose)
                     commit?.let(main::removeCallbacks)
+                    silenceCutoff?.let(main::removeCallbacks)
                     if (stop) runCatching { sr.cancel() }
                     if (cont.isActive) cont.resume(text?.takeIf { it.isNotBlank() })
                     main.post { recycle(sr, healthy) }
@@ -152,6 +163,7 @@ class SpeechInput(
                     override fun onPartialResults(partialResults: Bundle?) {
                         val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        heardSomething = true
                         if (text == lastPartial) return
                         if (lastPartial == null) Perf.mark("first partial", text)
                         lastPartial = text
@@ -167,7 +179,7 @@ class SpeechInput(
                         }
                     }
                     override fun onReadyForSpeech(params: Bundle?) = Perf.mark("mic ready")
-                    override fun onBeginningOfSpeech() = Perf.mark("speech start")
+                    override fun onBeginningOfSpeech() { heardSomething = true; Perf.mark("speech start") }
                     override fun onEndOfSpeech() = Perf.mark("speech end (silence)")
                     override fun onRmsChanged(rmsdB: Float) = Unit
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -176,6 +188,15 @@ class SpeechInput(
                 runCatching { sr.startListening(intent()) }.onFailure {
                     lastError = "start failed: ${it.message}"
                     finish(null, healthy = false, stop = false)
+                }
+                // Follow-up window: nobody started speaking in time → close the mic (saves battery).
+                if (noSpeechTimeoutMs != null && !done) {
+                    silenceCutoff = Runnable {
+                        if (!heardSomething) {
+                            lastError = ERROR_WINDOW_CLOSED
+                            finish(null, healthy = true, stop = true)
+                        }
+                    }.also { main.postDelayed(it, noSpeechTimeoutMs) }
                 }
                 cont.invokeOnCancellation { main.post { finish(null, healthy = false, stop = true) } }
             }
@@ -200,5 +221,10 @@ class SpeechInput(
         const val POSSIBLY_COMPLETE_MS = 500L
         /** How long a FastParser-understood partial must stay unchanged before acting on it. */
         const val STABLE_MS = 450L
+        /** [lastError] when a follow-up window ended with nobody speaking. */
+        const val ERROR_WINDOW_CLOSED = "no speech (window closed)"
+
+        /** Errors that just mean "nobody said anything (yet)" — the follow-up window keeps waiting. */
+        fun isSilence(error: String?) = error == "no speech" || error == "no match" || error == ERROR_WINDOW_CLOSED
     }
 }

@@ -247,6 +247,11 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         chips(listOf("Normal", "Flipped"), if (g.prefs.gestureMirrored) 0 else 1) { g.prefs.gestureMirrored = it == 0 }
         muted("Flip if swipes or the volume knob feel reversed (restart gesture mode).")
         pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
+        text("Conversation mode", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On — follow-ups without wake word", "Off"), if (g.prefs.conversationMode) 0 else 1) {
+            g.prefs.conversationMode = it == 0
+        }
+        muted("After a reply Skynet listens ${g.prefs.conversationWindowMs / 1000}s for another command. Say \"bas\" or \"thanks\" to end.")
         text("Cloud speech fallback", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("Off — on-device only", "Allow Google cloud"), if (g.prefs.allowCloudSpeech) 1 else 0) { i ->
             if (i == 1 && !g.prefs.allowCloudSpeech) {

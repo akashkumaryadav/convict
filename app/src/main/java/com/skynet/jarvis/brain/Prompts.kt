@@ -82,6 +82,10 @@ Categories: food, groceries, travel, shopping, bills, entertainment, health, oth
             """{"actions":[{"type":"send","to":["vishwa"],"text":"I reached home"}]}"""),
         Example("open youtube and turn the volume up",
             """{"actions":[{"type":"open_app","name":"YouTube"},{"type":"volume","steps":2}]}"""),
+        Example("youtube kholo phir lofi search karo uske baad awaaz badhao",
+            """{"actions":[{"type":"open_app","name":"YouTube","query":"lofi"},{"type":"volume","steps":2}]}"""),
+        Example("turn on the torch and call papa",
+            """{"actions":[{"type":"system","command":"flashlight_on"},{"type":"call","contact":"papa"}]}"""),
         Example("whatsapp rahul I'm running late",
             """{"actions":[{"type":"send","to":["rahul"],"text":"I'm running late"}]}"""),
         Example("priya ko bolo main 10 minute mein aa raha hoon",
@@ -151,10 +155,14 @@ Categories: food, groceries, travel, shopping, bills, entertainment, health, oth
     private fun clock(): String =
         LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm"))
 
-    /** The per-command part of the prompt (appended after [COMPILE_STATIC]). */
-    fun compileDynamic(utterance: String, contacts: String, places: String, now: String = clock()): String =
+    /** The per-command part of the prompt; [context] = [SessionContext.promptHint] on follow-up turns (appended after [COMPILE_STATIC]). */
+    fun compileDynamic(
+        utterance: String, contacts: String, places: String, now: String = clock(), context: String? = null,
+    ): String =
         buildString {
             append("Now: ").append(now).append(". Contacts: ").append(contacts).append(". Places: ").append(places).append(".\n")
+            // Conversation context (follow-up turns only) — after the cached static part, so caching still works.
+            context?.let { append(it).append('\n') }
             append("Examples:\n")
             selectExamples(utterance).forEach { append("User: ").append(it.user).append('\n').append(it.json).append('\n') }
             append("User: ").append(utterance.trim())
