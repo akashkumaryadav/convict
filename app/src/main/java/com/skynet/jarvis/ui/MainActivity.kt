@@ -33,6 +33,7 @@ import com.skynet.jarvis.net.NetPolicy
 import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
+import com.skynet.jarvis.ui.neo.enterChildren
 import com.skynet.jarvis.ui.screens.DebugScreen
 import com.skynet.jarvis.ui.screens.GesturesScreen
 import com.skynet.jarvis.ui.screens.HomeScreen
@@ -255,6 +256,8 @@ class MainActivity : ComponentActivity() {
         }
         screen.build(column)
         container.addView(ScrollView(this).apply { isFillViewport = true; addView(column) })
+        // Subtle entrance: the screen's top-level blocks cascade in (≈40 ms apart, 10 dp rise).
+        column.enterChildren(maxStaggered = 6)
     }
 
     override fun onResume() {
