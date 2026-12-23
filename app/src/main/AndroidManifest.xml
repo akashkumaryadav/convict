@@ -100,6 +100,12 @@
         <meta-data android:name="com.skynet.jarvis.copyright" android:value="@string/copyright" />
 
 
+        <!-- On-device LLM GPU backend (MediaPipe → OpenCL on Adreno). Apps targeting 31+ must
+             declare vendor native libs or the GPU delegate can't load and inference falls back to CPU. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
