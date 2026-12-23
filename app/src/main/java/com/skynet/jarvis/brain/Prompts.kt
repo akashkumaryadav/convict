@@ -38,7 +38,11 @@ object Prompts {
         """{"type":"spend_query","period":"today|week|month|last_month","category":"<optional>"}""",
         """{"type":"set_budget","amount":<rupees>,"category":"<optional>"}""",
         """{"type":"list_rules"} {"type":"cancel_rule","match":"<words>"}""",
-        // >>> PARALLEL-AGENT ACTIONS: add tap / type_text / scroll / media / system / screen_act lines here.
+        // >>> APP-CONTROL ACTIONS (os/ package)
+        """{"type":"tap","target":"<on-screen text|first video>"} {"type":"type_text","text":"..","submit":false}""",
+        """{"type":"scroll","direction":"down|up"} {"type":"media","command":"play_pause|next|previous"}""",
+        """{"type":"system","command":"back|home|screenshot|lock|flashlight_on|flashlight_off|mute|wifi|bluetooth"}""",
+        """{"type":"screen_act","goal":"<multi-step task inside an app>"}""",
         // <<< END PARALLEL-AGENT ACTIONS
     )
     // ─────────────────────────────────────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.voice
 
+import com.skynet.jarvis.rules.actsOnYourBehalf
 import android.media.AudioManager
 import android.media.ToneGenerator
 import com.skynet.jarvis.brain.CommandRouter
@@ -61,7 +62,8 @@ class VoiceSession(
             val rule = FastParser.parse(partial) ?: return false
             return rule.actions.none {
                 it is com.skynet.jarvis.rules.Action.Call || it is com.skynet.jarvis.rules.Action.SendMessage ||
-                    it is com.skynet.jarvis.rules.Action.Pay || it is com.skynet.jarvis.rules.Action.Reply
+                    it is com.skynet.jarvis.rules.Action.Pay || it is com.skynet.jarvis.rules.Action.Reply ||
+                    it.actsOnYourBehalf()
             }
         }
 

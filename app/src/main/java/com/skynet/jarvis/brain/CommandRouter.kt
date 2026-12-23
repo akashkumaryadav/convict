@@ -8,6 +8,7 @@ import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.rules.Action
+import com.skynet.jarvis.rules.actsOnYourBehalf
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleEngine
@@ -107,5 +108,5 @@ class CommandRouter(
     /** Anything that runs later, or sends something in your name, gets read back first. */
     private fun needsConfirmation(rule: Rule): Boolean =
         rule.trigger !is Trigger.Now ||
-            rule.actions.any { it is Action.SendMessage || it is Action.CancelRule }
+            rule.actions.any { it is Action.SendMessage || it is Action.CancelRule || it.actsOnYourBehalf() }
 }
