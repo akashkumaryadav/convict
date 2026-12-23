@@ -63,7 +63,6 @@ object KillSwitch {
         // 1. Services
         app.stopService(Intent(app, JarvisService::class.java))
         app.stopService(Intent(app, GestureService::class.java))
-        runCatching { ModelDownloadService.cancelAll(app) }
         app.stopService(Intent(app, ModelDownloadService::class.java))
 
         withContext(Dispatchers.IO) {

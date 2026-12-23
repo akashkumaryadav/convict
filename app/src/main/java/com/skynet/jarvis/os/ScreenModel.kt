@@ -132,7 +132,7 @@ object ScreenMatcher {
         val candidates = snap.nodes.filter { x ->
             x.clickable && !x.editable && x.area > 0 &&
                 (x.b - x.t) >= h * 0.04 &&                      // not a tiny icon row
-                x.t >= h * 0.10 && x.t <= h * 0.92 &&            // below the toolbar, above the nav bar
+                x.t >= h * 0.06 && x.t <= h * 0.92 &&            // below the toolbar, above the nav bar
                 (x.r - x.l) >= snap.width * 0.30 &&              // a row or a card, not a small button
                 (list == null || list.contains(x) || list == x)
         }

@@ -45,7 +45,8 @@ class FastParserTest {
     // Exact phrases from the voice log that used to fall through to the slow LLM.
     @Test fun openApp() {
         assertEquals(Action.OpenApp("YouTube"), action("open YouTube"))
-        assertEquals(Action.OpenApp("YouTube"), action("यूट्यूब ओपन करो"))
+        // App names stay as spoken; os/AppMatcher resolves "यूट्यूब" → YouTube at run time (see AppMatcherTest).
+        assertEquals(Action.OpenApp("यूट्यूब"), action("यूट्यूब ओपन करो"))
         assertEquals(Action.OpenApp("camera"), action("launch the camera app"))
         assertEquals(Action.OpenApp("instagram"), action("instagram kholo"))
     }
@@ -72,7 +73,7 @@ class FastParserTest {
         assertEquals(Action.OpenApp("instagram"), action("instagram kholo"))
         assertEquals(Action.OpenApp("यूट्यूब"), action("यूट्यूब खोलो"))
         assertEquals(Action.OpenApp("whatsapp"), action("whatsapp kholo"))
-        assertEquals(Action.OpenApp("Some Random App"), action("open Some Random App"))
+        assertEquals(Action.OpenApp("Some Random Thing"), action("open Some Random Thing"))
     }
 
     @Test fun searchInApp() {

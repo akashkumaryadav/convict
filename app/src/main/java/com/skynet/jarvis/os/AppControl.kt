@@ -97,14 +97,15 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
     /** Play [query] ("" = anything) in [appName], or in a player that can play by name. */
     suspend fun play(query: String, appName: String?): Outcome {
         val fg = JarvisAccessibilityService.instance?.foregroundPackage.orEmpty()
-        val entry: AppEntry? = if (appName != null) {
-            (apps.resolve(appName) as? Resolved.App)?.entry
+        val entry: AppEntry
+        if (appName != null) {
+            entry = (apps.resolve(appName) as? Resolved.App)?.entry
                 ?: return Outcome.fail("I couldn't find an app called $appName.", "$appName नाम का ऐप नहीं मिला।")
         } else {
             val players = apps.playersForSearch()
             val pkg = players.firstOrNull { it == fg } ?: players.firstOrNull()
-                ?: return if (query.isBlank()) media("play") else searchHere(query)
-            AppEntry(pkg, apps.label(pkg))
+            if (pkg == null) return if (query.isBlank()) media("play") else searchHere(query)
+            entry = AppEntry(pkg, apps.label(pkg))
         }
         val what = query.ifBlank { "music" }
         apps.playIntent(apps.capabilities(entry.pkg), query)?.let {
@@ -124,7 +125,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
 
     suspend fun tap(target: String, goal: String = target): Outcome = when (val t = Screen.tap(target, goal)) {
         is Screen.TapResult.Tapped -> Outcome.ok("Tapped ${t.label.take(40)}.", "${t.label.take(40)} दबा दिया।")
-        is Screen.TapResult.Refused -> Outcome.fail(
+        is Screen.TapResult.Refused -> Outcome(false,
             "I didn't press \"${t.label.take(40)}\" because you didn't ask for that. Say it explicitly if you want it.",
             "\"${t.label.take(40)}\" नहीं दबाया, क्योंकि आपने वो नहीं कहा था।",
             refused = true,

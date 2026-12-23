@@ -13,7 +13,7 @@ object Translit {
     private const val VIRAMA = '\u094D'
     private const val NUKTA = '\u093C'
 
-    private val consonants: Map<Char, String> = mapOf(
+    private val consonants: Map<Char, String> = mapOf<Char, String>(
         'क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'ङ' to "n",
         'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh", 'ञ' to "n",
         'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n",
@@ -22,7 +22,7 @@ object Translit {
         'य' to "y", 'र' to "r", 'ऱ' to "r", 'ल' to "l", 'ळ' to "l", 'ऴ' to "l", 'व' to "v",
         'श' to "sh", 'ष' to "sh", 'स' to "s", 'ह' to "h",
         // Precomposed nukta letters (Unicode has both forms).
-        'क़' to "q", 'ख़' to "kh", 'ग़' to "g", 'ज़' to "z", 'ड़' to "r", 'ढ़' to "rh", 'फ़' to "f", 'य़' to "y",
+        '\u0958' to "q", '\u0959' to "kh", '\u095A' to "g", '\u095B' to "z", '\u095C' to "r", '\u095D' to "rh", '\u095E' to "f", '\u095F' to "y",
     )
 
     /** Base consonant + nukta (U+093C) as two code points. */

@@ -136,15 +136,15 @@ object Grammar {
         playOnEn.matchEntire(t)?.let { return play(q(it, 1), app(it, 2)) }
         searchHi.matchEntire(t)?.let { return Cmd.Search(q(it, 2), app(it, 1)) }
         playHi.matchEntire(t)?.let { return play(q(it, 2), app(it, 1)) }
+        tapHi.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
+        tapHi2.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
+        tapHi3.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
         searchBareEn.matchEntire(t)?.let { return Cmd.Search(q(it, 1)) }
         typeEn.matchEntire(t)?.let { return Cmd.Type(unquote(it.groupValues[1]), it.groupValues[2].isNotEmpty()) }
         tapEn.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
         playBareEn.matchEntire(t)?.let { return play(q(it, 1), null) }
         openEn.matchEntire(t)?.let { m -> return app(m, 1)?.let { Cmd.Open(it) } }
 
-        tapHi.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
-        tapHi2.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
-        tapHi3.matchEntire(t)?.let { return Cmd.Tap(q(it, 1)) }
         playSongHi.matchEntire(t)?.let { return play(q(it, 1), null) }
         playBareHi.matchEntire(t)?.let { return play(q(it, 1), null) }
         searchBareHi.matchEntire(t)?.let { return Cmd.Search(q(it, 1)) }

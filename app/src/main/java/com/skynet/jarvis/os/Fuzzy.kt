@@ -15,6 +15,7 @@ object Fuzzy {
         val words: List<String> = Translit.words(raw)
         val phonetic: String = Translit.phonetic(raw)
         val wordKeys: List<String> = words.map(Translit::phonetic)
+        val devanagari: Boolean = Translit.hasDevanagari(raw)
     }
 
     fun key(s: String) = Key(s)
@@ -27,7 +28,8 @@ object Fuzzy {
         if (qn == cn) return 100
         val qp = q.phonetic
         val cp = c.phonetic
-        if (qp.length >= 2 && qp == cp) return 90
+        // Sound-alike is strong evidence across scripts ("व्हाट्सएप" vs WhatsApp), weaker within Latin ("calc" vs Clock).
+        if (qp.length >= 2 && qp == cp) return if (q.devanagari) 90 else 72
         // Whole words: "music" in "YouTube Music", or the query's words all present.
         if (q.words.size > 1 && q.words.all { w -> c.words.any { it == w } }) return 86
         if (qn.length >= 3 && cn.startsWith(qn)) return 80 + (10 * qn.length / cn.length).coerceAtMost(9)
@@ -43,7 +45,8 @@ object Fuzzy {
         }
         if (qp.length >= 3) {
             val d = editDistance(qp, cp, 1)
-            if (d >= 0) return 50 - d * 4
+            // Long sound keys one sound apart ("यूट्यूब म्यूजिक" ytbmjk vs YouTube Music ytbmsk) are plausible.
+            if (d >= 0) return if (qp.length >= 5) 57 else 50 - d * 4
         }
         if (qn.length in 2..5 && isSubsequence(qn, cn) && qn[0] == cn[0]) return 40 + 10 * qn.length / cn.length
         return 0
