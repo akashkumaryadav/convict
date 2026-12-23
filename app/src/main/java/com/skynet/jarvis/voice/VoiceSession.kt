@@ -8,6 +8,7 @@ import android.content.Context
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.SystemClock
+import com.skynet.jarvis.agent.TaskTracker
 import com.skynet.jarvis.brain.CommandRouter
 import com.skynet.jarvis.brain.FastParser
 import com.skynet.jarvis.brain.SessionContext
@@ -36,6 +37,7 @@ class VoiceSession(
     private val router: CommandRouter,
     private val prefs: Prefs = JarvisApp.graph.prefs,
     private val ctx: Context = JarvisApp.instance,
+    private val tracker: TaskTracker = TaskTracker.shared,
 ) {
     private val busy = AtomicBoolean(false)
     private val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
@@ -49,12 +51,14 @@ class VoiceSession(
         // Jarvis-style: media keeps playing but ducks while we listen and talk, then comes back.
         val mediaWasPlaying = audio?.isMusicActive == true
         if (mediaWasPlaying) duckMedia()
+        tracker.sessionStarted()
         try {
             var turn = 0
             while (true) {
                 val followUp = turn > 0
                 val heard: String?
                 if (!followUp) {
+                    tracker.listening()
                     tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                     // A partial that FastParser already understands is acted on without waiting for silence.
                     heard = speech.listen(earlyAccept = ::fastUnderstood)
@@ -68,6 +72,7 @@ class VoiceSession(
                     conversationOpen = true
                     // Subtle "still listening" cue — unless a silent confirmation already played its own tone.
                     if (!lastReplyWasTone) tone.startTone(ToneGenerator.TONE_SUP_PIP, 70)
+                    tracker.listening()
                     DebugLog.log("VOICE", "conversation open (turn ${turn + 1}, ${prefs.conversationWindowMs / 1000}s window) · $session")
                     heard = listenWindow(prefs.conversationWindowMs)
                     if (heard.isNullOrBlank()) {
@@ -90,13 +95,22 @@ class VoiceSession(
                     }
                 }
                 DebugLog.log("VOICE", "${if (followUp) "follow-up ${turn}" else "heard"}: \"$heard\"")
+                tracker.heard(heard)
                 val reply = router.handle(heard, session) { question ->
                     // Confirmation is just another turn: speak (mic closed), then listen for yes/no.
-                    Perf.mark("confirmation asked")
-                    speakThenSettle(question)
-                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-                    speech.listen(earlyAccept = ::clearAnswer).also { Perf.mark("confirmation heard", it) }
+                    // The card's / notification's buttons may answer first: then this is cancelled.
+                    try {
+                        Perf.mark("confirmation asked")
+                        speakThenSettle(question)
+                        tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                        speech.listen(earlyAccept = ::clearAnswer).also { Perf.mark("confirmation heard", it) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        speaker.stop()
+                        DebugLog.log("VOICE", "confirmation answered on screen")
+                        throw e
+                    }
                 }
+                tracker.finish(reply, ok = true) // no-op for a task the router already finished
                 DebugLog.log("VOICE", "reply: \"$reply\"")
                 Perf.mark("reply ready")
                 lastReplyWasTone = reply.isBlank()
@@ -107,6 +121,7 @@ class VoiceSession(
                 Perf.begin("follow-up $turn")
             }
         } finally {
+            tracker.sessionEnded()
             restoreMedia()
             conversationOpen = false
             if (Perf.active) Perf.end()

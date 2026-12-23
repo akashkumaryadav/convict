@@ -19,6 +19,11 @@ object Notifications {
     const val CH_ALERTS = "alerts"
     const val ID_ONGOING = 1
     const val ID_GESTURE = 2
+    /** Live task progress / "your turn" (agent/TaskNotifier). */
+    const val ID_TASK = 3
+    const val CH_TASK = "task"
+    /** Full-screen-intent fallback that opens the lock-screen panel. */
+    const val ID_LOCK_LAUNCH = 4
     private val nextId = AtomicInteger(100)
 
     fun createChannels(ctx: Context) {
@@ -28,6 +33,11 @@ object Notifications {
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_ALERTS, "Skynet alerts", NotificationManager.IMPORTANCE_HIGH)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_TASK, "Skynet tasks in progress", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null); enableVibration(false); setShowBadge(false)
+            }
         )
     }
 

@@ -52,6 +52,7 @@ object KillSwitch {
     private fun wakeComponents(ctx: Context) = listOf(
         SmsReceiver::class.java, BootReceiver::class.java, AlarmReceiver::class.java,
         GeofenceReceiver::class.java, NotificationActionReceiver::class.java,
+        com.skynet.jarvis.agent.TaskActionReceiver::class.java,
         JarvisNotificationListener::class.java, JarvisAccessibilityService::class.java,
     ).map { ComponentName(ctx, it) }
 
@@ -65,6 +66,9 @@ object KillSwitch {
             .putBoolean("was_a11y", com.skynet.jarvis.actions.A11y.enabledInSettings(app))
             .commit()
         Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
+
+        // Live task card, ongoing notification and lock-screen panel go away at once.
+        runCatching { com.skynet.jarvis.agent.TaskUi.shutdown() }
 
         // 0. Power engine: stop every signal listener, and switch location back off if Skynet turned it on
         runCatching { PowerEngine.shutdownForKillSwitch(app) }

@@ -365,6 +365,15 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             g.prefs.conversationMode = it == 0
         }
         muted("After a reply Skynet listens ${g.prefs.conversationWindowMs / 1000}s for another command. Say \"bas\" or \"thanks\" to end.")
+        text("Live task card", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On — floating card while working", "Off"), if (g.prefs.taskCard) 0 else 1) {
+            g.prefs.taskCard = it == 0
+            com.skynet.jarvis.agent.TaskOverlay.refresh()
+        }
+        muted("Shows steps, progress and \"your turn\" questions over other apps. The notification shows progress either way.")
+        text("Lock screen panel", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On", "Off"), if (g.prefs.lockScreenPanel) 0 else 1) { g.prefs.lockScreenPanel = it == 0 }
+        muted("Wake word on a locked phone: quick things (time, volume, media, torch, reminders) run right away; calls, messages, apps and screen control ask you to unlock first.")
         text("Cloud speech fallback", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("Off — on-device only", "Allow Google cloud"), if (g.prefs.allowCloudSpeech) 1 else 0) { i ->
             if (i == 1 && !g.prefs.allowCloudSpeech) {

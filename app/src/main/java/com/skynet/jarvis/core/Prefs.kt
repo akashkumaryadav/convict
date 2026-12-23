@@ -174,4 +174,16 @@ class Prefs(context: Context) {
     var preferredAddress: String
         get() = sp.getString("preferred_address", "")!!
         set(v) = sp.edit().putString("preferred_address", v.trim().take(24)).apply()
+
+    // ── Live task card / lock screen (agent/) ──
+
+    /** Floating live task card over other apps while a command runs (the notification shows either way). */
+    var taskCard: Boolean
+        get() = sp.getBoolean("task_card", true)
+        set(v) = sp.edit().putBoolean("task_card", v).apply()
+
+    /** Wake word / Talk while locked: show the lock-screen panel (sensitive commands still ask you to unlock). */
+    var lockScreenPanel: Boolean
+        get() = sp.getBoolean("lock_screen_panel", true)
+        set(v) = sp.edit().putBoolean("lock_screen_panel", v).apply()
 }

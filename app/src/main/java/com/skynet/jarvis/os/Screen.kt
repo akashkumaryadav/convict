@@ -65,11 +65,40 @@ object Screen {
             }
             for (k in n.childCount - 1 downTo 0) n.getChild(k)?.let { stack.addLast(it to (underClickable || clickable)) }
         }
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg == SYSTEM_UI) dropOwnNotifications(nodes, infos)
         val bounds = svc.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-        val snap = ScreenSnapshot(root.packageName?.toString().orEmpty(), bounds.width(), bounds.height(), nodes)
+        val snap = ScreenSnapshot(pkg, bounds.width(), bounds.height(), nodes)
         DebugLog.log("SCREEN", "snapshot ${snap.pkg}: ${nodes.size} elements / $visited nodes in ${SystemClock.elapsedRealtime() - t0} ms")
         return Capture(snap, infos)
     }
+
+    private const val SYSTEM_UI = "com.android.systemui"
+
+    /**
+     * The notification shade is open: Skynet's own task notification ("Skynet · Working on: …",
+     * which lists the step being done, e.g. Tap “send”) must never be read or tapped by the agent.
+     * Drops every element inside that notification's row (re-indexed in place).
+     */
+    private fun dropOwnNotifications(nodes: ArrayList<UiNode>, infos: ArrayList<AccessibilityNodeInfo>) {
+        val rows = nodes.filter { it.text.startsWith(OWN_NOTIFICATION_PREFIX) || it.desc.startsWith(OWN_NOTIFICATION_PREFIX) }
+            .mapNotNull { n ->
+                var cur: AccessibilityNodeInfo? = infos[n.i]
+                var depth = 0
+                while (cur != null && !cur.isClickable && depth < 10) { cur = cur.parent; depth++ }
+                (cur ?: infos[n.i]).let { r -> Rect().also(r::getBoundsInScreen) }
+            }
+        if (rows.isEmpty()) return
+        val keep = nodes.indices.filter { i -> val n = nodes[i]; rows.none { it.contains(n.l, n.t, n.r, n.b) } }
+        val kn = keep.mapIndexed { k, i -> nodes[i].copy(i = k) }
+        val ki = keep.map { infos[it] }
+        DebugLog.log("SCREEN", "ignored Skynet's own notification (${nodes.size - kn.size} elements)")
+        nodes.clear(); nodes.addAll(kn)
+        infos.clear(); infos.addAll(ki)
+    }
+
+    /** Every task notification title starts with this (agent/TaskNotifier). */
+    const val OWN_NOTIFICATION_PREFIX = "Skynet · "
 
     /** Polls until [pkg] is in front with some content, or the timeout passes. */
     suspend fun waitForApp(pkg: String, timeoutMs: Long = 5_000): Capture? {
