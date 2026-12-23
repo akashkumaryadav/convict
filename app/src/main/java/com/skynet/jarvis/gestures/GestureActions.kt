@@ -52,6 +52,8 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
 
     init { GestureMap.load(ctx) }
 
+    private var lastA11yWarn = 0L
+
     fun foregroundApp(): String = JarvisAccessibilityService.instance?.foregroundPackage?.ifBlank { null } ?: "unknown"
 
     private fun scopePkg(pkg: String): String? = pkg.takeIf { it != "unknown" && it.isNotBlank() }
@@ -60,6 +62,15 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         val plan = plan(g, pkg)
         val name = g.kind?.label ?: "Armed"
         DebugLog.log("GESTURE", "$name in $pkg → ${plan.description}${plan.scope?.let { " [${it.name.lowercase()}]" } ?: ""}")
+        if (plan.drivesOtherApp && JarvisAccessibilityService.instance == null) {
+            val a11y = com.skynet.jarvis.actions.A11y
+            if (a11y.canSelfHeal(ctx)) a11y.selfHeal(ctx)
+            val now = System.currentTimeMillis()
+            if (now - lastA11yWarn > 10 * 60_000) {
+                lastA11yWarn = now
+                com.skynet.jarvis.core.Notifications.info(ctx, "Gestures need accessibility: " + a11y.explain(ctx))
+            }
+        }
         if (plan.drivesOtherApp) {
             Audit.record(Category.ACCESSIBILITY, "Gesture: $name → ${plan.description}", pkg, source = "GestureActions", dedupeMs = 1_500)
         }

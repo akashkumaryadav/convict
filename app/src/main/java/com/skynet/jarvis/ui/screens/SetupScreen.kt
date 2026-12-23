@@ -102,9 +102,19 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             host.withPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) { renderChecklist() }
         }
         divider()
-        actionRow(JarvisAccessibilityService.instance != null, "Accessibility", "Skynet's hands: tap Send, Back, swipes", "Open") {
-            host.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        val a11y = com.skynet.jarvis.actions.A11y
+        when (a11y.state(host)) {
+            com.skynet.jarvis.actions.A11y.State.CONNECTED ->
+                actionRow(true, "Accessibility", "Connected · Skynet's hands: tap, type, Back, swipes", "Open") { a11y.openSettings(host) }
+            com.skynet.jarvis.actions.A11y.State.OFF ->
+                actionRow(false, "Accessibility", "Off · needed for gestures and in-app actions", "Open") { a11y.openSettings(host) }
+            com.skynet.jarvis.actions.A11y.State.ON_NOT_CONNECTED ->
+                actionRow(null, "Accessibility", a11y.explain(host), if (a11y.canSelfHeal(host)) "Fix" else "Open") {
+                    if (a11y.canSelfHeal(host)) { a11y.selfHeal(host); host.toast("Reconnecting…"); checklist.postDelayed({ renderChecklist() }, 1500) }
+                    else a11y.openSettings(host)
+                }
         }
+        if (!a11y.canSelfHeal(host)) muted("Optional one-time setup from a computer, for self-repair and battery-saving location control:\n${a11y.ADB_GRANT}", 10)
         actionRow(NotificationManagerCompat.getEnabledListenerPackages(host).contains(host.packageName),
             "Notification access", "See WhatsApp messages & UPI alerts", "Open") {
             host.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -321,6 +331,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         }
         chips(listOf("All", "⚠ Flagged") + cats.map { it.label }, 0) { show(it) }
         show(0)
+        pop("Export all logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
         pop("Clear access log", Style.SECONDARY, compact = true, bottomDp = 0) { scope.launch { Audit.dao().clear() } }
     }
 

@@ -28,6 +28,10 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        // Know the app in front right away, not only after the next window change.
+        rootInActiveWindow?.packageName?.toString()?.let { if (!isOverlayPackage(it)) foregroundPackage = it }
+        com.skynet.jarvis.core.DebugLog.log("A11Y", "service connected")
+        Audit.record(Category.ACCESSIBILITY, "Accessibility service connected", dedupeMs = 0)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -68,6 +72,8 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        com.skynet.jarvis.core.DebugLog.log("A11Y", "service unbound")
+        Audit.record(Category.ACCESSIBILITY, "Accessibility service disconnected", dedupeMs = 0)
         return super.onUnbind(intent)
     }
 

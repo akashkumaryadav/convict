@@ -79,6 +79,17 @@ class MainActivity : ComponentActivity() {
         current?.onShown()
     }
 
+    private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) lifecycleScope.launch {
+            runCatching { com.skynet.jarvis.core.LogExport.writeTo(this@MainActivity, uri) }
+                .onSuccess { toast("Logs exported (${it / 1024} KB)") }
+                .onFailure { toast("Export failed: ${it.message}") }
+        }
+    }
+
+    /** Save debug + access + internet logs to a file you choose. */
+    fun exportLogs() = exportLauncher.launch(com.skynet.jarvis.core.LogExport.suggestedName())
+
     private var pendingContact: ((ContactRef) -> Unit)? = null
     /** System contact picker: works even without the Contacts permission (one-time access to the picked row). */
     private val contactLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->

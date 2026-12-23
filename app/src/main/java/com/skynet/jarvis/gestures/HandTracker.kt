@@ -121,7 +121,11 @@ class HandTracker(
             val bitmap = frameBitmap(img)
             val opts = optionsFor(img.imageInfo.rotationDegrees)
             val result = runCatching { lm.detectForVideo(BitmapImageBuilder(bitmap).build(), opts, now) }.getOrNull()
-            val hand = result?.landmarks()?.firstOrNull()?.map { P(it.x(), it.y(), it.z()) }
+            val rot = img.imageInfo.rotationDegrees
+            lastRotation = rot
+            // MediaPipe returns landmarks in the sensor's frame; turn them upright so "up" is up
+            // (the S25 front camera reports 270°: without this, swipes and the knob read sideways).
+            val hand = result?.landmarks()?.firstOrNull()?.map { upright(it.x(), it.y(), it.z(), rot) }
             if (hand != null) lastHandAt = now
 
             fpsFrames++
@@ -155,6 +159,19 @@ class HandTracker(
     }
 
     fun lastHandSeenAt() = lastHandAt
+
+    @Volatile var lastRotation = 0
+        private set
+
+    companion object {
+        /** Rotate a normalized sensor-frame point clockwise by [deg] into the upright frame. */
+        fun upright(x: Float, y: Float, z: Float, deg: Int): P = when (((deg % 360) + 360) % 360) {
+            90 -> P(1f - y, x, z)
+            180 -> P(1f - x, 1f - y, z)
+            270 -> P(y, 1f - x, z)
+            else -> P(x, y, z)
+        }
+    }
 
     /** Call on the main thread. */
     fun close() {

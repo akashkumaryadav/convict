@@ -190,7 +190,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
     private fun describe(d: GestureDiag, actions: GestureActions, cfg: GestureConfig): String {
         val fingers = listOf("index", "middle", "ring", "pinky")
         return buildString {
-            appendLine("hand      ${if (d.handVisible) "visible" else "—"}   ·   fps ${"%.0f".format(tracker?.fps ?: 0f)}")
+            appendLine("hand      ${if (d.handVisible) "visible" else "—"}   ·   fps ${"%.0f".format(tracker?.fps ?: 0f)}   ·   rot ${tracker?.lastRotation ?: 0}°")
             appendLine(if (d.handVisible) "pose      ${d.pose}  (held ${d.heldMs} ms)" else "pose      —")
             if (d.fingerRatios.isNotEmpty()) appendLine("fingers   " + d.fingerRatios.mapIndexed { i, r -> "${fingers[i]} ${"%.2f".format(r)}" }.joinToString("  "))
             appendLine("          open>${cfg.openRatio} claw ${cfg.curledRatio}–${cfg.openRatio + 0.1f} curled<${cfg.curledRatio}")
@@ -199,6 +199,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
             appendLine("armed     ${if (d.armedMsLeft > 0) "${d.armedMsLeft} ms left" else "no"}")
             val pkg = actions.foregroundApp()
             appendLine("app       $pkg")
+            appendLine("a11y      ${com.skynet.jarvis.actions.A11y.state(host).name.lowercase().replace('_', ' ')}")
             // Dry run of the mapping for the pose being held (in the app in front).
             val k = GestureKind.forPose(d.pose)
             if (d.handVisible && k != null) {
@@ -359,6 +360,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
             val shown = if (f == 0) all else all.filter { it.tag == filters[f] }
             lines.text = format(shown.take(80)).ifEmpty { "No entries yet." }
         }
+        pop("Export logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
         chips(filters, 0) { i -> f = i; render(DebugLog.entries.value) } // filter row above what it filters
         pop("Clear", Style.SECONDARY, compact = true) { DebugLog.clear() }
         lines = mono("")

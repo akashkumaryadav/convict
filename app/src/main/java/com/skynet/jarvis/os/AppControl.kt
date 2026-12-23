@@ -46,7 +46,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
         device.launch(intent)
         Audit.record(Category.OTHER, "Opened an app", r.label, dedupeMs = 5_000)
         if (!Screen.available) return Outcome.ok(
-            "Opening ${r.label}. If it didn't open, turn on Skynet in Accessibility settings.",
+            "Opening ${r.label}. If it didn't open: " + com.skynet.jarvis.actions.A11y.explain(com.skynet.jarvis.core.JarvisApp.instance),
             "${r.label} खोल रहा हूँ। न खुले तो Accessibility में Skynet चालू करें।",
         )
         return Outcome.ok("Opening ${r.label}.", "${r.label} खोल रहा हूँ।")
