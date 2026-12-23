@@ -100,5 +100,25 @@ class Memory(private val ctx: Context, private val dao: AliasDao) {
         found.firstOrNull { it.name.equals(q, true) }
             ?: found.firstOrNull { it.name.startsWith(q, true) }
             ?: found.firstOrNull()
+            ?: fuzzyContact(q)
     }
+
+    /** Spoken/transliterated/misheard names: score every contact name on-device. */
+    private fun fuzzyContact(q: String): ContactRef? = runCatching {
+        val all = mutableListOf<ContactRef>()
+        ctx.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val number = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
+                val name = c.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                all += ContactRef(name, number)
+            }
+        }
+        val name = ContactMatch.best(q, all.map { it.name }) ?: return@runCatching null
+        com.skynet.jarvis.core.DebugLog.log("CONTACT", "\"$q\" ≈ $name (fuzzy)")
+        all.first { it.name == name }
+    }.getOrNull()
 }

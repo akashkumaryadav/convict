@@ -46,6 +46,9 @@ class VoiceSession(
         if (!busy.compareAndSet(false, true)) return
         if (!Perf.active) Perf.begin(trigger)
         val session = SessionContext()
+        // Jarvis-style: media keeps playing but ducks while we listen and talk, then comes back.
+        val mediaWasPlaying = audio?.isMusicActive == true
+        if (mediaWasPlaying) duckMedia()
         try {
             var turn = 0
             while (true) {
@@ -76,6 +79,14 @@ class VoiceSession(
                         closeCue()
                         return
                     }
+                    // With a video playing, the mic can pick up its dialogue. In a follow-up (no wake
+                    // word), only act on things the instant grammar understands; anything else is
+                    // treated as background speech and ends the conversation quietly.
+                    if (mediaWasPlaying && FastParser.parse(heard) == null) {
+                        DebugLog.log("VOICE", "conversation closed: ignored background speech \"$heard\"")
+                        closeCue()
+                        return
+                    }
                 }
                 DebugLog.log("VOICE", "${if (followUp) "follow-up ${turn}" else "heard"}: \"$heard\"")
                 val reply = router.handle(heard, session) { question ->
@@ -94,6 +105,7 @@ class VoiceSession(
                 Perf.begin("follow-up $turn")
             }
         } finally {
+            restoreMedia()
             conversationOpen = false
             if (Perf.active) Perf.end()
             busy.set(false)
@@ -136,6 +148,29 @@ class VoiceSession(
         delay(POST_TTS_MS)
     }
 
+    private var focus: android.media.AudioFocusRequest? = null
+
+    private fun duckMedia() {
+        val am = audio ?: return
+        val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
+        if (runCatching { am.requestAudioFocus(req) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            focus = req
+            DebugLog.log("VOICE", "media ducked while listening")
+        }
+    }
+
+    private fun restoreMedia() {
+        focus?.let { f -> runCatching { audio?.abandonAudioFocusRequest(f) } }
+        focus = null
+    }
+
     private fun closeCue() {
         conversationOpen = false
         tone.startTone(ToneGenerator.TONE_PROP_PROMPT, 60)
@@ -152,19 +187,23 @@ class VoiceSession(
             private set
 
         /**
-         * Commit on a partial only for harmless actions. Anything that reaches another person
-         * (call, message, reply, payment) waits for the full sentence: a pause after "call papa"
-         * must not dial before you finish ("call papa's office"). A partial ending in "and" / "phir"
-         * isn't finished either — another command is coming.
+         * Commit on a partial (without waiting for end-of-speech silence) only for short commands
+         * that are complete by themselves: scroll, back, volume, media, torch, screenshot…
+         * "open YouTube" or "search for m…" are often only the start of the sentence ("open YouTube
+         * and search for MKBHD"), so they wait for you to finish. Anything that reaches another
+         * person (call, message, reply, payment) always waits for the full sentence too.
          */
         fun fastUnderstood(partial: String): Boolean {
             if (FastParser.endsWithConnector(partial)) return false
             val rule = FastParser.parse(partial) ?: return false
-            return rule.actions.none {
-                it is com.skynet.jarvis.rules.Action.Call || it is com.skynet.jarvis.rules.Action.SendMessage ||
-                    it is com.skynet.jarvis.rules.Action.Pay || it is com.skynet.jarvis.rules.Action.Reply ||
-                    it.actsOnYourBehalf()
-            }
+            return rule.actions.isNotEmpty() && rule.actions.all { isTerminal(it) }
+        }
+
+        private fun isTerminal(a: com.skynet.jarvis.rules.Action): Boolean = when (a) {
+            is com.skynet.jarvis.rules.Action.Scroll, is com.skynet.jarvis.rules.Action.Media,
+            is com.skynet.jarvis.rules.Action.SystemCmd, is com.skynet.jarvis.rules.Action.Volume,
+            is com.skynet.jarvis.rules.Action.GestureMode -> true
+            else -> false
         }
 
         /** A partial that is unmistakably yes or no (confirmation answers). */

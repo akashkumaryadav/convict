@@ -38,7 +38,7 @@ object FastParser {
     private val gestureOn = Regex("\\bgesture(s)?\\b.*\\b(on|start|enable|chalu|shuru)\\b", ic)
     private val gestureOff = Regex("\\bgesture(s)?\\b.*\\b(off|stop|disable|band)\\b", ic)
     private val callNow = Regex("^(?:call|phone|dial)\\s+(.+?)(?:\\s+(?:now|abhi))?$", ic)
-    private val callHinglish = Regex("^(.+?)\\s+ko\\s+(?:call|phone)\\s*(?:karo|kar do|kardo|kr do|krdo|lagao|laga do|lagado)?$", ic)
+    private val callHinglish = Regex("^(.+?)\\s+ko\\s+(?:call|phone)\\s*(?:karo|kar do|kardo|kr do|krdo|kar|kr|karna|kar de|lagao|laga do|lagado|laga|milao|mila do)?$", ic)
     private val payAmountFirst = Regex("(?:pay|send|de do|dedo|bhejo)\\s*(?:rs\\.?|₹|inr)?\\s*(\\d+(?:\\.\\d{1,2})?)", ic)
     private val amountThenPay = Regex("(?:rs\\.?|₹)?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:rs|rupees|rupaye|rupay)?\\s*(?:pay|de do|dedo|bhejo)", ic)
     private val payTo = Regex("\\b(?:to|at|ko)\\s+([a-z0-9@. _-]{2,40}?)(?:\\s+(?:pay|ko|now|abhi))?\\s*$", ic)
@@ -54,7 +54,7 @@ object FastParser {
     // "Vishwa ko hi bolo", "mummy ko message karo ki main aa raha hoon", "पापा को गुड मॉर्निंग भेजो"
     private val msgHi = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:message|msg|whatsapp|मैसेज|मेसेज)\\s+(?:karo|kar do|kardo|bhejo|करो|कर दो|भेजो)\\s+(?:ki|कि)?\\s*(.+)$", ic)
     private val sayHi = Regex("^(.+?)\\s+(?:ko|को)\\s+(.+?)\\s+(?:bolo|bol do|boldo|bhejo|bhej do|bhejdo|likho|keh do|kehdo|kaho|message karo|msg karo|बोलो|बोल दो|भेजो|भेज दो|लिखो|कह दो|कहो|मैसेज करो)$", ic)
-    private val callHindi = Regex("^(.+?)\\s+को\\s+(?:कॉल|काल|फोन|फ़ोन)\\s*(?:करो|कर दो|लगाओ|लगा दो|करें)?$", ic)
+    private val callHindi = Regex("^(.+?)\\s+को\\s+(?:कॉल|काल|फोन|फ़ोन)\\s*(?:करो|कर दो|कर दे|करना|कर|करें|कीजिए|लगाओ|लगा दो|लगा दे|लगा|मिलाओ|मिला दो)?$", ic)
 
     private val cancelRule = Regex("^(?:cancel|delete|remove|hatao|hata do)\\s+(?:the\\s+)?(?:rule|automation)?\\s*(?:about|for|wala|wali)?\\s*(.+)$", ic)
 
@@ -86,6 +86,8 @@ object FastParser {
     fun hasConnector(text: String): Boolean = connector.containsMatchIn(text.trim())
 
     /** A partial that ends in "and" / "phir" / "," — the speaker isn't finished yet (no early commit). */
+    private val leadingConnector = Regex("^(?:and then|and also|and|then|aur phir|aur fir|aur|phir|fir|uske baad|और फिर|और|फिर)\\s+", ic)
+
     fun endsWithConnector(text: String): Boolean = danglingConnector.containsMatchIn(text.trim().trimEnd('.', '!', '?'))
 
     /**
@@ -100,6 +102,8 @@ object FastParser {
             if (Lang.isDevanagari(w)) w.dropLast(2) + " को" else w.dropLast(2) + " ko"
         }
         if (text.isEmpty()) return null
+        // A sentence cut by a pause arrives in pieces: "and search for MKBHD" — the leading connector goes.
+        leadingConnector.find(text)?.let { m -> if (m.range.last + 1 < text.length) return parse(text.substring(m.range.last + 1)) }
         if (!hasConnector(text)) return parseOne(text)
         // A pure in-app goal ("open youtube and search lofi", "in YouTube search X and play the first video")
         // keeps the existing single-action form.

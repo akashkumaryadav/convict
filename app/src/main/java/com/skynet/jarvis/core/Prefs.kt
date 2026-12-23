@@ -58,11 +58,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putLong("conversation_window_ms", v.coerceIn(3_000L, 15_000L)).apply()
 
     /**
-     * Off by default: while music/video is playing the follow-up window is skipped, because the mic
-     * would hear the media and could act on song lyrics. Say the wake word instead.
+     * On by default: media is ducked while Skynet listens, and follow-ups during media only act on
+     * commands the instant grammar understands (background dialogue is ignored).
      */
     var conversationDuringMedia: Boolean
-        get() = sp.getBoolean("conversation_during_media", false)
+        get() = sp.getBoolean("conversation_during_media", true)
         set(v) = sp.edit().putBoolean("conversation_during_media", v).apply()
 
     /** Display name of the installed LLM. */

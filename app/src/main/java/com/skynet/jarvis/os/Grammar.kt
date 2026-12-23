@@ -146,12 +146,40 @@ object Grammar {
         return null
     }
 
-    /** One clause → one command, or null. */
-    fun parse(input: String): Cmd? {
+    /** One clause → one command, or null. Half-heard queries ("search for", "search for m") are rejected. */
+    fun parse(input: String): Cmd? = parseRaw(input)?.takeUnless {
+        (it is Cmd.Search && !usableQuery(it.query)) || (it is Cmd.Play && it.query.isNotBlank() && !usableQuery(it.query))
+    }
+
+    private val junkQuery = setOf("for", "the", "a", "an", "on", "in", "of", "to", "about", "it", "this", "that", "and", "ko", "pe", "par", "mein")
+
+    /** A query worth sending: not a filler word, and at least 2 letters (or any Devanagari word). */
+    fun usableQuery(q: String): Boolean {
+        val t = q.trim().lowercase()
+        if (t.isEmpty() || t in junkQuery) return false
+        if (Translit.hasDevanagari(t)) return true
+        return t.count { it.isLetterOrDigit() } >= 2
+    }
+
+    // Social actions on what's on screen: "like this video", "subscribe", "is video ko like karo".
+    private val socialEn = rx("^(like|dislike|subscribe(?:\\s+to\\s+(?:this|the)\\s+channel)?|share|save)(?:\\s+(?:this|the|that))?(?:\\s+(?:video|reel|post|song|short|channel|photo|tweet))?(?:\\s+$DO)?$")
+    private val socialHi = rx("^(?:(?:is|ye|yeh|iss)\\s+)?(?:video|reel|post|song|channel|photo)?\\s*(?:ko\\s+)?(like|dislike|subscribe|share|save)\\s*$DO?$|^(लाइक|सब्सक्राइब|शेयर)\\s*$DO?$")
+
+    private fun parseRaw(input: String): Cmd? {
         val t = prep(input)
         if (t.isEmpty()) return null
         parseDevice(t)?.let { return it }
         if (outboundStart.containsMatchIn(t)) return null
+        (socialEn.matchEntire(t) ?: socialHi.matchEntire(t))?.let { m ->
+            val w = m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.lowercase() ?: return@let
+            val target = when {
+                w.startsWith("subscribe") || w == "सब्सक्राइब" -> "subscribe"
+                w == "लाइक" -> "like"
+                w == "शेयर" -> "share"
+                else -> w
+            }
+            return Cmd.Tap(target)
+        }
 
         searchOnEn.matchEntire(t)?.let { return Cmd.Search(q(it, 1), app(it, 2)) }
         onSearchEn.matchEntire(t)?.let { return Cmd.Search(q(it, 2), app(it, 1)) }
