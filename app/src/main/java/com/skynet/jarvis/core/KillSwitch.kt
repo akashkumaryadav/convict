@@ -1,0 +1,110 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
+package com.skynet.jarvis.core
+
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
+import com.google.android.gms.location.LocationServices
+import com.skynet.jarvis.actions.JarvisAccessibilityService
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
+import com.skynet.jarvis.events.AlarmReceiver
+import com.skynet.jarvis.events.BootReceiver
+import com.skynet.jarvis.events.GeofenceReceiver
+import com.skynet.jarvis.events.JarvisNotificationListener
+import com.skynet.jarvis.events.NotificationActionReceiver
+import com.skynet.jarvis.events.SmsReceiver
+import com.skynet.jarvis.gestures.GestureService
+import com.skynet.jarvis.models.ModelDownloadService
+import com.skynet.jarvis.net.NetConsent
+import com.skynet.jarvis.rules.Trigger
+import com.skynet.jarvis.voice.JarvisService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * One switch that turns Skynet completely off to save battery: stops every service, cancels
+ * alarms and geofences, unloads the AI model, and disables every receiver/listener component so
+ * nothing (boot, SMS, notifications, alarms) can wake the app. Then the process exits.
+ * Turning it back on restores components, alarms and geofences, and restarts what was running.
+ * Your data (rules, people, places, ledger, logs) is kept.
+ */
+object KillSwitch {
+    private const val PREF = "kill_switch"
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    fun isOff(ctx: Context) = sp(ctx).getBoolean("off", false)
+
+    /** Every component that can wake Skynet without you opening it. */
+    private fun wakeComponents(ctx: Context) = listOf(
+        SmsReceiver::class.java, BootReceiver::class.java, AlarmReceiver::class.java,
+        GeofenceReceiver::class.java, NotificationActionReceiver::class.java,
+        JarvisNotificationListener::class.java, JarvisAccessibilityService::class.java,
+    ).map { ComponentName(ctx, it) }
+
+    suspend fun turnOff(ctx: Context, exitProcess: Boolean = true) {
+        val app = ctx.applicationContext
+        val g = JarvisApp.graph
+        sp(app).edit()
+            .putBoolean("off", true)
+            .putBoolean("was_listening", JarvisService.running)
+            .putBoolean("was_gestures", GestureService.running)
+            .commit()
+        Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
+
+        // 1. Services
+        app.stopService(Intent(app, JarvisService::class.java))
+        app.stopService(Intent(app, GestureService::class.java))
+        runCatching { ModelDownloadService.cancelAll(app) }
+        app.stopService(Intent(app, ModelDownloadService::class.java))
+
+        withContext(Dispatchers.IO) {
+            // 2. Alarms and geofences
+            g.ruleStore.all().forEach { g.scheduler.cancel(it.id) }
+            runCatching {
+                LocationServices.getGeofencingClient(app).removeGeofences(
+                    PendingIntent.getBroadcast(app, 7, Intent(app, GeofenceReceiver::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                )
+            }
+            // 3. Memory: the AI model is the biggest thing we hold
+            runCatching { g.llm.unload() }
+        }
+        NetConsent.revokeAll()
+
+        // 4. Nothing can wake us: receivers, notification listener and accessibility service disabled
+        val pm = app.packageManager
+        wakeComponents(app).forEach {
+            runCatching { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+        }
+        app.getSystemService(NotificationManager::class.java).cancelAll()
+
+        if (exitProcess) Process.killProcess(Process.myPid())
+    }
+
+    suspend fun turnOn(ctx: Context) {
+        val app = ctx.applicationContext
+        val g = JarvisApp.graph
+        val pm = app.packageManager
+        wakeComponents(app).forEach {
+            runCatching { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP) }
+        }
+        withContext(Dispatchers.IO) {
+            g.ruleStore.all().forEach { r -> (r.trigger as? Trigger.Time)?.let { g.scheduler.schedule(r.id, it) } }
+            g.places.registerAll()
+        }
+        val s = sp(app)
+        s.edit().putBoolean("off", false).commit()
+        Audit.record(Category.OTHER, "Kill switch: Skynet turned ON", dedupeMs = 0)
+        if (s.getBoolean("was_listening", false)) runCatching { JarvisService.start(app) }
+        if (s.getBoolean("was_gestures", false)) runCatching { app.startForegroundService(Intent(app, GestureService::class.java)) }
+    }
+}

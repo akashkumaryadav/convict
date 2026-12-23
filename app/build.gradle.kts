@@ -9,12 +9,17 @@ android {
     namespace = "com.skynet.jarvis"
     compileSdk = 35
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
         applicationId = "com.skynet.jarvis"
         minSdk = 31          // Android 12+ (S25 Ultra ships Android 15)
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        buildConfigField("String", "AUTHOR", "\"Akash Kumar Yadav\"")
+        buildConfigField("String", "COPYRIGHT", "\"© 2026 Akash Kumar Yadav. All rights reserved.\"")
+        manifestPlaceholders["author"] = "Akash Kumar Yadav"
         // S25 Ultra is arm64 — skip the other 6 ABIs (cuts the APK by ~100 MB).
         ndk { abiFilters += listOf("arm64-v8a") }
     }

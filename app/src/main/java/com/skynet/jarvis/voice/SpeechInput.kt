@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.voice
 
 import android.content.Context
@@ -40,13 +44,18 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
         else -> "error $code"
     }
 
-    private fun create(): SpeechRecognizer =
-        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
-        } else {
-            Log.w("Skynet", "On-device recognizer unavailable; falling back to default (offline preferred)")
+    /**
+     * On-device only. The default recognizer may send audio to Google's servers, so it is used only
+     * if you explicitly turned on "Cloud speech" in Setup (off by default).
+     */
+    private fun create(): SpeechRecognizer? = when {
+        SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        prefs.allowCloudSpeech -> {
+            com.skynet.jarvis.audit.Audit.record(com.skynet.jarvis.audit.Category.MICROPHONE, "Using cloud speech (you allowed it)")
             SpeechRecognizer.createSpeechRecognizer(ctx)
         }
+        else -> null
+    }
 
     private fun intent(lang: String = prefs.speechLang) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -66,9 +75,15 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
     suspend fun listenOnce(): String? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
             lastError = null
-            val sr = create()
+            val sr = create() ?: run {
+                lastError = "on-device speech unavailable (cloud speech is off)"
+                cont.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            com.skynet.jarvis.audit.Audit.expect(com.skynet.jarvis.audit.Category.MICROPHONE, "Voice command")
             sr.setRecognitionListener(object : RecognitionListener {
                 private fun finish(text: String?) {
+                    com.skynet.jarvis.audit.Audit.unexpect(com.skynet.jarvis.audit.Category.MICROPHONE, "Voice command")
                     if (cont.isActive) cont.resume(text)
                     main.post { sr.destroy() }
                 }
@@ -88,7 +103,10 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
             sr.startListening(intent())
-            cont.invokeOnCancellation { main.post { sr.destroy() } }
+            cont.invokeOnCancellation {
+                com.skynet.jarvis.audit.Audit.unexpect(com.skynet.jarvis.audit.Category.MICROPHONE, "Voice command")
+                main.post { sr.destroy() }
+            }
         }
     }
 

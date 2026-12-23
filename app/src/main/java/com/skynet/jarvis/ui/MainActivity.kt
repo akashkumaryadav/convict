@@ -1,9 +1,16 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -16,7 +23,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import com.skynet.jarvis.core.ContactRef
 import com.skynet.jarvis.core.JarvisApp
+import com.skynet.jarvis.models.ModelDownloadService
+import com.skynet.jarvis.models.ModelOption
+import com.skynet.jarvis.net.NetConsent
+import com.skynet.jarvis.net.NetPolicy
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
 import com.skynet.jarvis.ui.screens.DebugScreen
@@ -52,8 +64,33 @@ class MainActivity : ComponentActivity() {
     private var pendingGrant: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val cb = pendingGrant; pendingGrant = null
-        if (result.values.all { it }) cb?.invoke() else toast("Permission needed for that")
+        when {
+            result.values.all { it } -> cb?.invoke()
+            // Denied before with "don't ask again" (or twice): Android won't show the prompt any more.
+            result.filterValues { !it }.keys.none(::shouldShowRequestPermissionRationale) -> {
+                toast("Android won't ask again — turn it on in Settings → Permissions")
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            else -> toast("Permission needed for that")
+        }
         current?.onShown()
+    }
+
+    private var pendingContact: ((ContactRef) -> Unit)? = null
+    /** System contact picker: works even without the Contacts permission (one-time access to the picked row). */
+    private val contactLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = pendingContact; pendingContact = null
+        val uri = res.data?.data ?: return@registerForActivityResult
+        val proj = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+        runCatching {
+            contentResolver.query(uri, proj, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val number = c.getString(1)
+                    if (number.isNullOrBlank()) toast("That contact has no phone number")
+                    else cb?.invoke(ContactRef(c.getString(0) ?: number, number))
+                }
+            }
+        }.onFailure { toast("Couldn't read that contact: ${it.message}") }
     }
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) JarvisApp.graph.scope.launch { JarvisApp.graph.models.import(uri) }
@@ -180,6 +217,29 @@ class MainActivity : ComponentActivity() {
     }
 
     fun pickModelFile() = importLauncher.launch(arrayOf("*/*"))
+
+    fun pickContact(then: (ContactRef) -> Unit) {
+        pendingContact = then
+        contactLauncher.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
+    }
+
+    /** Nothing goes online without this: shows exactly what will be sent, then grants one purpose. */
+    fun downloadWithConsent(opt: ModelOption) {
+        val host = Uri.parse(opt.url).host.orEmpty()
+        val token = JarvisApp.graph.prefs.hfToken.isNotBlank() && NetPolicy.sendsToken(host)
+        confirm("Go online to download?", "${opt.label}\n\n" + NetConsent.disclosure(host, token), "Allow download") {
+            NetConsent.grant(opt.purpose)
+            ModelDownloadService.start(this, opt)
+        }
+    }
+
+    fun confirm(title: String, message: String, yes: String, onYes: () -> Unit) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton(yes) { _, _ -> onYes() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
 
     /** The browser does the networking here, not Skynet. */
     fun openUrl(link: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))

@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui.screens
 
 import android.Manifest
@@ -99,6 +103,8 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 }
             }
         }
+        text("Skynet ${com.skynet.jarvis.BuildConfig.VERSION_NAME}  ·  ${com.skynet.jarvis.core.Author.COPYRIGHT}",
+            11f, Neo.FAINT, bottomDp = 4).gravity = android.view.Gravity.CENTER
     }
 
     private fun greeting(): String = when (LocalTime.now().hour) {

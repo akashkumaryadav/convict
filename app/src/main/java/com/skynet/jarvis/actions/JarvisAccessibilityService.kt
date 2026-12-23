@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.actions
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
@@ -45,12 +51,13 @@ class JarvisAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun back() = performGlobalAction(GLOBAL_ACTION_BACK)
-    fun home() = performGlobalAction(GLOBAL_ACTION_HOME)
-    fun recents() = performGlobalAction(GLOBAL_ACTION_RECENTS)
+    fun back() = performGlobalAction(GLOBAL_ACTION_BACK).also { Audit.record(Category.ACCESSIBILITY, "Pressed Back", dedupeMs = 2_000) }
+    fun home() = performGlobalAction(GLOBAL_ACTION_HOME).also { Audit.record(Category.ACCESSIBILITY, "Pressed Home", dedupeMs = 2_000) }
+    fun recents() = performGlobalAction(GLOBAL_ACTION_RECENTS).also { Audit.record(Category.ACCESSIBILITY, "Opened Recents", dedupeMs = 2_000) }
 
     /** Synthetic finger swipe in screen fractions (0..1). */
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 220) {
+        Audit.record(Category.ACCESSIBILITY, "Swiped the screen", dedupeMs = 2_000)
         val dm = resources.displayMetrics
         val path = Path().apply {
             moveTo(x1 * dm.widthPixels, y1 * dm.heightPixels)
@@ -78,7 +85,10 @@ class JarvisAccessibilityService : AccessibilityService() {
                 val node = viewIds.firstNotNullOfOrNull { id ->
                     root.findAccessibilityNodeInfosByViewId(id).firstOrNull()
                 } ?: findByDescription(root, descriptions)
-                if (node != null && click(node)) return true
+                if (node != null && click(node)) {
+                    Audit.record(Category.ACCESSIBILITY, "Tapped a button", packageName, dedupeMs = 0)
+                    return true
+                }
             }
             delay(250)
         }

@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.events
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.content.Context
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -31,7 +37,7 @@ class CallMonitor(
                     setInCall(true)
                 }
                 TelephonyManager.CALL_STATE_IDLE -> {
-                    if (wasOffHook) events.emit(Event.CallEnded)
+                    if (wasOffHook) { events.emit(Event.CallEnded); Audit.record(Category.PHONE, "Saw a call end", dedupeMs = 0) }
                     wasOffHook = false
                     setInCall(false)
                 }

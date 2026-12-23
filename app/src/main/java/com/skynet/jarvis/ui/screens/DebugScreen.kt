@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui.screens
 
 import android.Manifest
@@ -109,7 +113,14 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         cameraBtn = pop("Start camera", Style.PRIMARY, compact = true) {
             if (tracker != null) { stopCamera(); cameraBtn.label = "Start camera"; readout.text = "Camera off."; overlay.update(null, com.skynet.jarvis.gestures.Pose.OTHER, false); return@pop }
             host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
-                if (GestureService.running) host.stopService(Intent(host, GestureService::class.java)) // free the camera
+              val wasRunning = GestureService.running
+              if (wasRunning) {
+                  host.stopService(Intent(host, GestureService::class.java)) // free the camera
+                  readout.text = "Pausing background gesture mode…"
+              }
+              // Give the service time to release the camera before we open it here.
+              main.postDelayed(start@{
+                if (tracker != null || !host.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@start
                 var lastHand: List<P>? = null
                 val engine = GestureEngine(
                     GestureConfig(mirrored = g.prefs.gestureMirrored),
@@ -127,12 +138,19 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                         historyView.text = history.joinToString("\n")
                     }
                 }
-                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false) { hand, ts ->
+                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false, feature = "Debug camera",
+                    onStatus = { st -> main.post { readout.text = st } }) { hand, ts ->
                     lastHand = hand
                     engine.onFrame(hand, ts)
                 }
-                if (t.start()) { tracker = t; cameraBtn.label = "Stop camera" }
-                else readout.text = "Hand model missing from the app (assets/hand_landmarker.task)."
+                if (t.start()) {
+                    tracker = t; cameraBtn.label = "Stop camera"; cameraBtn.invalidate()
+                    main.postDelayed({
+                        if (tracker === t && t.frames == 0L) readout.text = "No frames from the camera after 5 s.\n" +
+                            "• Quick settings → Camera access must be ON\n• Close other apps using the camera\n• Tap Stop, then Start again"
+                    }, 5_000)
+                } else readout.text = "Hand model missing from the app (assets/hand_landmarker.task)."
+              }, if (wasRunning) 800L else 0L)
             }
         }
 
@@ -309,7 +327,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Live log ─────────────────────────
     private fun LinearLayout.log() {
-        val filters = listOf("All", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET")
+        val filters = listOf("All", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS")
         var f = 0
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {

@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.events
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -34,6 +40,7 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
     }.getOrNull()
 
     suspend fun saveHere(name: String, upiId: String?, payeeName: String?): PlaceEntity? {
+        Audit.record(Category.LOCATION, "Read current location", "to save place \"$name\"", dedupeMs = 0)
         val loc = current() ?: return null
         val p = PlaceEntity(key(name), loc.latitude, loc.longitude, 75f,
             upiId?.trim()?.ifBlank { null }, payeeName?.trim()?.ifBlank { null })
@@ -85,6 +92,7 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
 
     /** Proactive: arriving at a place with a UPI ID → one-tap "Pay" notification. */
     suspend fun onEntered(name: String) {
+        Audit.record(Category.LOCATION, "Arrived at a saved place", name, dedupeMs = 0)
         val p = dao.get(name) ?: return
         val upi = p.upiId ?: return
         val prefs = JarvisApp.graph.prefs

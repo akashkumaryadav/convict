@@ -1,7 +1,13 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.core
 
 import android.content.Context
 import android.provider.ContactsContract
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.data.AliasDao
 import com.skynet.jarvis.data.AliasEntity
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +40,14 @@ class Memory(private val ctx: Context, private val dao: AliasDao) {
 
     suspend fun saveAlias(alias: String, contactQuery: String): ContactRef? {
         val c = findContact(contactQuery) ?: return null
-        dao.upsert(AliasEntity(canonical(alias), c.name, c.phone))
+        saveAlias(alias, c)
         return c
+    }
+
+    /** From the system contact picker. */
+    suspend fun saveAlias(alias: String, c: ContactRef) {
+        dao.upsert(AliasEntity(canonical(alias), c.name, c.phone))
+        Audit.record(Category.CONTACTS, "Saved nickname", "${canonical(alias)} → ${c.name}")
     }
 
     suspend fun resolve(nameOrAlias: String): ContactRef? {
@@ -71,14 +83,19 @@ class Memory(private val ctx: Context, private val dao: AliasDao) {
             ContactsContract.CommonDataKinds.Phone.NUMBER,
         )
         val found = mutableListOf<ContactRef>()
+        Audit.record(Category.CONTACTS, "Looked up a contact", "\"$q\"")
         runCatching {
             ctx.contentResolver.query(
                 uri, proj,
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$q%"), null
             )?.use { c ->
-                while (c.moveToNext()) found += ContactRef(c.getString(0), c.getString(1))
+                while (c.moveToNext()) {
+                    // Some contacts (SIM, WhatsApp-synced, business) have no name or number — skip, don't crash.
+                    val number = c.getString(1)?.takeIf { it.isNotBlank() } ?: continue
+                    found += ContactRef(c.getString(0) ?: number, number)
+                }
             }
-        }
+        }.onFailure { if (it is SecurityException) Audit.record(Category.CONTACTS, "Lookup failed: Contacts permission not granted") }
         // Prefer exact name match, then starts-with, then anything.
         found.firstOrNull { it.name.equals(q, true) }
             ?: found.firstOrNull { it.name.startsWith(q, true) }
