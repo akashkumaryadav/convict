@@ -5,6 +5,7 @@
 package com.skynet.jarvis.gestures
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import android.util.Size
@@ -117,8 +118,8 @@ class HandTracker(
             val idle = now - lastHandAt > 2000
             if (throttleIdle && idle && frame % 6 != 0L) return // ~5 fps scan while idle
 
-            val bitmap = img.toBitmap()
-            val opts = ImageProcessingOptions.builder().setRotationDegrees(img.imageInfo.rotationDegrees).build()
+            val bitmap = frameBitmap(img)
+            val opts = optionsFor(img.imageInfo.rotationDegrees)
             val result = runCatching { lm.detectForVideo(BitmapImageBuilder(bitmap).build(), opts, now) }.getOrNull()
             val hand = result?.landmarks()?.firstOrNull()?.map { P(it.x(), it.y(), it.z()) }
             if (hand != null) lastHandAt = now
@@ -130,6 +131,27 @@ class HandTracker(
             }
             onHand(hand, now)
         }
+    }
+
+    // Reused per frame (analysis thread only): avoids a ~1.2 MB bitmap allocation + GC churn every frame.
+    private var reuse: Bitmap? = null
+    private var opts: ImageProcessingOptions? = null
+    private var optsRotation = -1
+
+    private fun frameBitmap(img: ImageProxy): Bitmap {
+        val plane = img.planes[0]
+        // Fast path only for tightly packed RGBA rows; padded rows fall back to CameraX's converter.
+        if (plane.pixelStride != 4 || plane.rowStride != img.width * 4) return img.toBitmap()
+        val b = reuse?.takeIf { it.width == img.width && it.height == img.height }
+            ?: Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888).also { reuse = it }
+        plane.buffer.rewind()
+        b.copyPixelsFromBuffer(plane.buffer)
+        return b
+    }
+
+    private fun optionsFor(rotation: Int): ImageProcessingOptions {
+        opts?.takeIf { optsRotation == rotation }?.let { return it }
+        return ImageProcessingOptions.builder().setRotationDegrees(rotation).build().also { opts = it; optsRotation = rotation }
     }
 
     fun lastHandSeenAt() = lastHandAt

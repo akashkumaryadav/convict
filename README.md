@@ -40,17 +40,25 @@ that has a UPI ID.
 
 ### Gestures (front camera, MediaPipe Hands)
 
-| Gesture | Action |
+| Gesture | Default action |
 |---|---|
-| ✋ Open palm, hold ~0.4 s | **Arm** (short buzz). Stays armed 5 s after each gesture |
+| ✋ Open palm, hold still ~0.4 s | **Arm** (short buzz). Stays armed 5 s after each gesture |
 | 🤏 Claw (like gripping a knob) + twist | Volume up (clockwise) / down, 15° per step |
-| ✋ Open palm, swipe **left** | Next: next reel/short, next track, next photo/page |
-| ✋ Open palm, swipe **right** | Back: Back, previous reel/track/photo |
-| 👍 Thumbs up, hold | Confirm the latest pending action (e.g. queued good-morning messages) |
-| ✊ Fist, hold ~1.2 s | Exit gesture mode |
+| ✋ Open palm, swipe **left** / **right** | Next / Back: smart per app (reel, track, photo/page, or Back) |
+| ✋ Open palm, swipe **up** / **down** | Scroll down / up (next / previous reel) |
+| 🤏 Pinch (thumb taps index) | Media play / pause |
+| ✌ V sign, hold | Screenshot |
+| ☝ Point, hold | Not set |
+| 👍 / 👎 Thumbs up / down, hold (no arming needed) | Confirm / cancel the latest pending action |
+| ✊ Fist, hold ~1.2 s (no arming needed) | Exit gesture mode |
 
-Per-app mappings live in `gestures/GestureActions.kt`. If directions feel reversed, use the
-"Flip" button in the app.
+**Gesture map** (Home → "Gesture map", Setup, or Debug → Gestures → "Assign this gesture…"):
+choose what each gesture does, globally or per app (an app's own choice beats Global). Targets are
+built-ins (Back, Home, Recents, scroll, swipe, volume, media keys, screenshot, lock, notification
+shade, confirm/cancel, disarm, exit) or **any command phrase** ("open YouTube", "torch on",
+"call papa"), run through the normal command pipeline. Messages, calls and payments never run
+silently: they post a "Shall I?" notification (👍 also confirms). Sensitivity (Strict / Normal /
+Relaxed) is on the same screen. If directions feel reversed, use "Flip" in Setup.
 
 ## Setup
 

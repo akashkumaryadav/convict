@@ -30,9 +30,11 @@ import com.skynet.jarvis.models.ModelDownloadService
 import com.skynet.jarvis.models.ModelOption
 import com.skynet.jarvis.net.NetConsent
 import com.skynet.jarvis.net.NetPolicy
+import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
 import com.skynet.jarvis.ui.screens.DebugScreen
+import com.skynet.jarvis.ui.screens.GesturesScreen
 import com.skynet.jarvis.ui.screens.HomeScreen
 import com.skynet.jarvis.ui.screens.MoneyScreen
 import com.skynet.jarvis.ui.screens.RulesScreen
@@ -118,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (currentIndex != TAB_HOME) go(TAB_HOME) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (currentIndex == SUB_SCREEN) go(returnTo) else if (currentIndex != TAB_HOME) go(TAB_HOME) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
 
@@ -202,11 +204,27 @@ class MainActivity : ComponentActivity() {
 
     fun go(index: Int) {
         if (index == currentIndex) return
+        show(tabs[index].second(this), index)
+    }
+
+    /** Tab index to return to from a sub-screen (Gestures editor), which has no tab of its own. */
+    private var returnTo = TAB_HOME
+
+    /**
+     * Gesture map editor — reached from Home, Setup and Debug (no tab, keeps the bottom bar readable).
+     * @param kind preselect a gesture (opens its target picker); @param pkg preselect an app scope.
+     */
+    fun openGestures(kind: GestureKind? = null, pkg: String? = null) {
+        if (currentIndex >= 0) returnTo = currentIndex
+        show(GesturesScreen(this, kind, pkg), SUB_SCREEN)
+    }
+
+    private fun show(screen: Screen, index: Int) {
         current?.onHide()
         screenJob?.cancel()
         val job = SupervisorJob()
         screenJob = job
-        val screen = tabs[index].second(this).also { it.scope = CoroutineScope(Dispatchers.Main.immediate + job) }
+        screen.scope = CoroutineScope(Dispatchers.Main.immediate + job)
         current = screen
         currentIndex = index
         tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.FAINT) }
@@ -273,6 +291,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val TAB_HOME = 0
+        const val SUB_SCREEN = -2
         const val TAB_RULES = 1
         const val TAB_MONEY = 2
         const val TAB_SETUP = 3
