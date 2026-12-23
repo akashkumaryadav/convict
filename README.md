@@ -104,6 +104,21 @@ Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone servic
 boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
 wait for the beep, and speak.
 
+## How it stays fast
+
+Each command takes the fastest route that can handle it:
+
+1. **Instant grammar**, in milliseconds: open, search in an app, play, tap, type, scroll, media, torch, lock, call, message, volume and more, in English, Hinglish and Hindi. App names are matched against installed apps at run time, including names spoken in Hindi, so nothing is hardcoded per app.
+2. **What the app supports**: Skynet asks Android what each app can do (search, play-by-name, share, links) and hands the request straight to the app.
+3. **Screen control**: through accessibility it taps, types, scrolls and uses an app's search box in any app.
+4. **On-device Gemma**: runs on the GPU, stays loaded while listening, uses a compact prompt with a reused fixed part, and stops generating as soon as the answer is complete. It handles conditional or unusual requests and multi-step tasks on screen.
+
+Debug → Log → **PERF** shows how long each stage took.
+
+## Kill switch
+
+Use the power icon in the header or the **Skynet** Quick Settings tile. Turning it off stops every service, alarm, geofence and the AI model, disables everything that can wake the app (boot, SMS, notifications, accessibility) and exits. It uses no battery until you turn it back on, and your data is kept.
+
 ## Debug mode
 
 The **Debug** tab lets you test each part on its own. Dry run is on by default, so nothing is actually performed:
@@ -130,6 +145,10 @@ pay N here, spending questions, remember, budget, gesture mode, list rules. Anyt
 ("if / when / jab / every day") needs the LLM.
 
 ## Privacy
+
+- **Access log** (Setup): every access to contacts, camera, microphone, location, SMS, phone, notifications or accessibility, and every internet request or message sent, grouped by category. Android itself reports each access (AppOps auditing). Suspicious events (camera or microphone used when nothing should be using them, access by unrecognised code, untracked network traffic) and blocked ones notify you immediately.
+- **Consent**: nothing goes online without an Allow dialog that shows exactly what will be sent. Cloud speech recognition is off by default. Backups and device-to-device transfer are disabled.
+- Anything that acts in your name (sending messages, calls, payments, pressing Send/Pay/Buy) asks you first.
 - **Processing:** voice, messages, contacts, transactions and camera frames are processed and
   stored only on the phone.
 - **Internet use is limited to downloading models**, enforced at three levels:
@@ -185,3 +204,6 @@ app/src/main/java/com/skynet/jarvis/
 `./gradlew test`. Covers the transaction parser, the English/Hinglish fast parser, the gesture
 state machine (knob, swipe, arm, fist, thumbs-up), the network allowlist and redaction, and the
 network-isolation guard.
+
+---
+© 2026 Akash Kumar Yadav. All rights reserved. See [LICENSE](LICENSE).
