@@ -19,6 +19,7 @@ import com.skynet.jarvis.audit.AuditEntry
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.audit.Severity
 import com.skynet.jarvis.core.Author
+import com.skynet.jarvis.core.Confirmations
 import com.skynet.jarvis.net.NetConsent
 import kotlinx.coroutines.Job
 import com.skynet.jarvis.models.ModelCatalog
@@ -40,6 +41,7 @@ import com.skynet.jarvis.ui.neo.label
 import com.skynet.jarvis.ui.neo.mono
 import com.skynet.jarvis.ui.neo.muted
 import com.skynet.jarvis.ui.neo.pop
+import com.skynet.jarvis.ui.neo.slider
 import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
 import com.skynet.jarvis.voice.SpeechInput
@@ -64,6 +66,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         renderChecklist()
 
         modelsCard(root)
+        voiceCard(root)
         peopleCard(root)
         placesCard(root)
         preferencesCard(root)
@@ -182,6 +185,115 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         pop("Pause downloads", Style.SECONDARY, compact = true, bottomDp = 0) { ModelDownloadService.cancelAll(host) }
     }
 
+    /** Setup → Voice: how Skynet sounds. Everything here runs on the phone; network voices are never offered. */
+    private fun voiceCard(root: LinearLayout) = root.card {
+        val sp = g.speaker
+        label("Voice")
+        muted("How Skynet sounds. Speech is generated on this phone; voices that need the internet are never used.")
+
+        text("Speech engine", 14f, Neo.TEXT, Neo.medium)
+        val engineRow = column()
+        val voices = column()
+        fun renderVoices() {
+            voices.removeAllViews()
+            for ((lang, title) in listOf("en" to "English voice", "hi" to "Hindi voice")) {
+                voices.text(title, 14f, Neo.TEXT, Neo.medium)
+                if (sp.usesNeural(lang)) voices.muted("Using the neural voice: ${sp.neural.name(lang) ?: "installed"}. The system voice below is the fallback.")
+                val list = sp.voices(lang).take(6)
+                val current = if (lang == "hi") g.prefs.ttsVoiceHi else g.prefs.ttsVoiceEn
+                val idx = list.indexOfFirst { it.name == current }.let { if (it < 0) 0 else it + 1 }
+                if (list.isEmpty()) voices.muted(if (sp.ready.value) "No on-device ${title.substringBefore(' ')} voice in this engine." else "Starting the engine…")
+                else voices.chips(listOf("Auto · ${list.first().label}") + list.map { it.label }, idx) { i ->
+                    val name = if (i == 0) "" else list[i - 1].name
+                    if (lang == "hi") g.prefs.ttsVoiceHi = name else g.prefs.ttsVoiceEn = name
+                    sp.invalidate()
+                    sp.preview(lang)
+                }
+                if (sp.ready.value && sp.needsBetterVoice(lang)) {
+                    voices.muted((if (list.isEmpty()) "To get one" else "Only basic ${title.substringBefore(' ')} voices are installed. For a natural voice") +
+                        ", install Google \"Speech Recognition & Synthesis\" → its settings → Install voice data → " +
+                        "${if (lang == "hi") "Hindi (India)" else "English (India)"} (high quality), then pick that engine above.")
+                    voices.pop("Open text-to-speech settings", Style.SECONDARY, compact = true) {
+                        runCatching { host.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                            .onFailure { host.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                    }
+                }
+                voices.pop(if (lang == "hi") "Preview Hindi" else "Preview English", Style.LIGHT, compact = true) { sp.preview(lang) }
+            }
+        }
+        fun renderEngines() {
+            engineRow.removeAllViews()
+            val engines = sp.engines()
+            if (engines.isEmpty()) { engineRow.muted("No text-to-speech engine found."); return }
+            val cur = sp.currentEngine()
+            engineRow.chips(engines.map { it.second }, engines.indexOfFirst { it.first == cur }.coerceAtLeast(0)) { i ->
+                if (engines[i].first != sp.currentEngine()) {
+                    g.prefs.ttsVoiceEn = ""; g.prefs.ttsVoiceHi = "" // voice names are per engine
+                    sp.setEngine(engines[i].first)
+                }
+            }
+        }
+        scope.launch { sp.changes.collect { renderEngines(); renderVoices() } }
+
+        slider("Speed", g.prefs.ttsRate, 0.7f, 1.4f, 0.05f, { "%.2f×".format(it) }) {
+            g.prefs.ttsRate = it; sp.preview(if (g.prefs.speechLang == "hi-IN") "hi" else "en")
+        }
+        slider("Pitch", g.prefs.ttsPitch, 0.8f, 1.2f, 0.05f, { "%.2f".format(it) }) {
+            g.prefs.ttsPitch = it; sp.preview(if (g.prefs.speechLang == "hi-IN") "hi" else "en")
+        }
+        muted("1.00 is natural. Pitch applies to system voices only.")
+
+        divider()
+        text("Neural voice · on-device", 14f, Neo.TEXT, Neo.medium)
+        muted("A more human-sounding voice (Piper, run by sherpa-onnx on this phone). One-time downloads from GitHub: " +
+            "the engine (~39 MB, checksum-verified) and a voice per language (~21 MB). After that it works offline. " +
+            "Falls back to the system voice if anything goes wrong.")
+        chips(listOf("Use when installed", "System voice only"), if (g.prefs.neuralVoice) 0 else 1) {
+            g.prefs.neuralVoice = it == 0; sp.warmUpNeural(); renderVoices()
+        }
+        val neuralStatus = column()
+        scope.launch {
+            g.models.state.collect { s ->
+                neuralStatus.removeAllViews()
+                describe(s[ModelKind.VOICE_ENGINE]).let { (ok, t) -> neuralStatus.actionRow(ok, "Engine", t, null) }
+                for ((kind, title) in listOf(ModelKind.VOICE_EN to "English", ModelKind.VOICE_HI to "Hindi")) {
+                    val st = s[kind]
+                    describe(st).let { (ok, t) ->
+                        neuralStatus.actionRow(ok, "Neural $title", t, if (st is ModelState.Installed) "Delete" else null) {
+                            g.models.deleteVoice(kind); renderVoices()
+                        }
+                    }
+                }
+                renderVoices()
+            }
+        }
+        pop("1 · Engine · ${ModelCatalog.voiceEngine.approxBytes / 1_000_000} MB", Style.PRIMARY, compact = true) {
+            host.downloadWithConsent(ModelCatalog.voiceEngine)
+        }
+        ModelCatalog.voices.forEach { opt ->
+            pop("2 · ${opt.label.removePrefix("Neural voice · ")} · ${opt.approxBytes / 1_000_000} MB", Style.SECONDARY, compact = true) {
+                host.downloadWithConsent(opt)
+            }
+        }
+        muted("Licenses: sherpa-onnx Apache-2.0 with espeak-ng GPL-3.0 (downloaded to this phone, not part of the app); " +
+            "voices per their model cards (the Hindi voices are CC BY-NC-SA 4.0, personal use).")
+
+        divider()
+        text("Speak confirmations", 14f, Neo.TEXT, Neo.medium)
+        val modes = Confirmations.entries
+        chips(listOf("Always", "Short", "Only when needed"), modes.indexOf(Confirmations.of(g.prefs.confirmations))) {
+            g.prefs.confirmations = modes[it].name
+        }
+        muted("For quick actions (scroll, volume, play/pause, Back): a short sentence, a word or two (\"Okay.\"), or just a soft tone.")
+        text("What should Skynet call you?", 14f, Neo.TEXT, Neo.medium)
+        val address = input(g.prefs.preferredAddress.ifBlank { "Optional — e.g. Akash, boss" })
+        pop("Save", Style.LIGHT, compact = true, bottomDp = 0) {
+            g.prefs.preferredAddress = address.text.toString()
+            address.setText(""); address.hint = g.prefs.preferredAddress.ifBlank { "Optional — e.g. Akash, boss" }
+            host.toast(if (g.prefs.preferredAddress.isBlank()) "Okay, no name" else "Okay, ${g.prefs.preferredAddress} — now and then")
+        }
+    }
+
     private fun peopleCard(root: LinearLayout) = root.card {
         label("People")
         muted("Nicknames → contacts. mom/mummy/maa and papa/dad already mean the same.")
@@ -271,7 +383,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
 
     private fun privacyCard(root: LinearLayout) = root.card {
         label("Privacy · Internet log")
-        muted("Skynet goes online only to download models — HTTPS, allowlist: ${NetPolicy.allowedDomains.joinToString()}.")
+        muted("Skynet goes online only to download models — HTTPS, allowlist: ${NetPolicy.allAllowed.joinToString()}.")
         val audit = text("", 13f, Neo.TEXT)
         val log = column()
         suspend fun refreshAudit() {

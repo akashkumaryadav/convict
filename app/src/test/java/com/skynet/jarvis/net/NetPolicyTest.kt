@@ -24,6 +24,14 @@ class NetPolicyTest {
         ).forEach { assertFalse(it, NetPolicy.isAllowed(it)) }
     }
 
+    @Test fun allowsGitHubReleaseDownloadsButNotTheRestOfGitHub() {
+        listOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+            .forEach { assertTrue(it, NetPolicy.isAllowed(it)) }
+        listOf("api.github.com", "gist.github.com", "raw.githubusercontent.com", "evil.github.com", "github.com.evil.net")
+            .forEach { assertFalse(it, NetPolicy.isAllowed(it)) }
+        assertFalse(NetPolicy.sendsToken("github.com"))
+    }
+
     @Test fun tokenOnlyGoesToHuggingFaceItself() {
         assertTrue(NetPolicy.sendsToken("huggingface.co"))
         assertFalse(NetPolicy.sendsToken("cdn-lfs.hf.co"))

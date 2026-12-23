@@ -22,6 +22,7 @@ import com.skynet.jarvis.core.Memory
 import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.core.PendingActions
 import com.skynet.jarvis.core.Prefs
+import com.skynet.jarvis.core.Replies
 import com.skynet.jarvis.events.Places
 import com.skynet.jarvis.events.ReplyCache
 import com.skynet.jarvis.finance.BudgetWatcher
@@ -218,7 +219,7 @@ class ActionExecutor(
         Audit.record(Category.OUTBOUND, "Placed a call", "to ${c.name}", dedupeMs = 0)
         ctx.getSystemService(TelecomManager::class.java)
             .placeCall(Uri.fromParts("tel", c.phone, null), Bundle())
-        return Lang.t(ac.lang, "Calling ${c.name}.", "${c.name} को कॉल कर रहा हूँ।")
+        return Replies.p.calling(ac.lang, c.name)
     }
 
     private suspend fun send(a: Action.SendMessage, ac: ActionContext): String? {

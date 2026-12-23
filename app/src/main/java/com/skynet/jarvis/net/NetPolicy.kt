@@ -16,9 +16,19 @@ object NetPolicy {
         "storage.googleapis.com",   // MediaPipe models
     )
 
+    /** Allowed as exactly these hosts (no subdomains): GitHub release downloads of the neural voices. */
+    val allowedHosts = listOf(
+        "github.com",                            // k2-fsa/sherpa-onnx "tts-models" release (Piper voices)
+        "release-assets.githubusercontent.com",  // where GitHub redirects release downloads
+        "objects.githubusercontent.com",         // older release-asset redirect host
+    )
+
+    /** Everything, for display. */
+    val allAllowed get() = allowedDomains + allowedHosts
+
     fun isAllowed(host: String): Boolean {
         val h = host.lowercase().trimEnd('.')
-        return allowedDomains.any { h == it || h.endsWith(".$it") }
+        return allowedDomains.any { h == it || h.endsWith(".$it") } || h in allowedHosts
     }
 
     /** The Hugging Face token is only ever sent to huggingface.co itself — never to CDNs or anyone else. */

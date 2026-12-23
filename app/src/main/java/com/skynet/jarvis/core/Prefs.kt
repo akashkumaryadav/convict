@@ -132,4 +132,46 @@ class Prefs(context: Context) {
         sp.edit().putBoolean("once_$key", true).apply()
         return true
     }
+
+    // ── Voice (Setup → Voice) ──
+
+    /** Text-to-speech engine package (Samsung / Google…). Empty = the phone's default engine. */
+    var ttsEngine: String
+        get() = sp.getString("tts_engine", "")!!
+        set(v) = sp.edit().putString("tts_engine", v).apply()
+
+    /** Chosen English system voice name. Empty = best installed on-device voice (see voice.VoiceRanking). */
+    var ttsVoiceEn: String
+        get() = sp.getString("tts_voice_en", "")!!
+        set(v) = sp.edit().putString("tts_voice_en", v).apply()
+
+    /** Chosen Hindi system voice name. Empty = best installed on-device voice. */
+    var ttsVoiceHi: String
+        get() = sp.getString("tts_voice_hi", "")!!
+        set(v) = sp.edit().putString("tts_voice_hi", v).apply()
+
+    /** Speaking speed (1.0 = natural). */
+    var ttsRate: Float
+        get() = sp.getFloat("tts_rate", 1.0f).coerceIn(0.6f, 1.6f)
+        set(v) = sp.edit().putFloat("tts_rate", v.coerceIn(0.6f, 1.6f)).apply()
+
+    /** Voice pitch (1.0 = natural). System voices only. */
+    var ttsPitch: Float
+        get() = sp.getFloat("tts_pitch", 1.0f).coerceIn(0.7f, 1.3f)
+        set(v) = sp.edit().putFloat("tts_pitch", v.coerceIn(0.7f, 1.3f)).apply()
+
+    /** Use the downloaded neural (Piper) voice when one is installed for the reply's language. */
+    var neuralVoice: Boolean
+        get() = sp.getBoolean("neural_voice", true)
+        set(v) = sp.edit().putBoolean("neural_voice", v).apply()
+
+    /** Spoken confirmations for quick actions: ALWAYS / SHORT / NEEDED (core.Confirmations). */
+    var confirmations: String
+        get() = sp.getString("confirmations", "SHORT")!!
+        set(v) = sp.edit().putString("confirmations", v).apply()
+
+    /** How Skynet addresses you now and then ("Akash", "boss"). Empty = never. */
+    var preferredAddress: String
+        get() = sp.getString("preferred_address", "")!!
+        set(v) = sp.edit().putString("preferred_address", v.trim().take(24)).apply()
 }

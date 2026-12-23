@@ -70,5 +70,11 @@ dependencies {
     // Geofencing ("I'm at my regular shop")
     implementation("com.google.android.gms:play-services-location:21.3.0")
 
+    // Neural voice: the sherpa-onnx native engine is NOT bundled (it contains GPL-3.0 espeak-ng); it is a
+    // consented, SHA-256-pinned download (see models.ModelCatalog.voiceEngine). Its Kotlin JNI wrapper
+    // (Apache-2.0) is vendored in src/main/java/com/k2fsa/sherpa/onnx/Tts.kt.
+    // Unpacks the downloaded voice archives (.tar.bz2) — Apache-2.0.
+    implementation("org.apache.commons:commons-compress:1.27.1")
+
     testImplementation("junit:junit:4.13.2")
 }

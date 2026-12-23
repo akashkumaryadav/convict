@@ -36,7 +36,7 @@ class Graph(context: Context) {
 
     val memory = Memory(app, db.aliasDao())
     val places = Places(app, db.placeDao())
-    val speaker = Speaker(app)
+    val speaker = Speaker(app, prefs)
     val llm = LlmBrain(app, scope)
 
     val ruleStore = RuleStore(db.ruleDao())
@@ -53,9 +53,10 @@ class Graph(context: Context) {
     // The only network access in the app: model downloads, every request logged.
     val netLog = NetLogDatabase.get(app).dao()
     val net = Net(netLog)
-    val models = ModelManager(app, net, prefs, llm)
+    val models = ModelManager(app, net, prefs, llm, speaker::onNeuralVoiceChanged)
 
     init {
+        Replies.bind(prefs)
         events.subscribe { ruleEngine.onEvent(it) }
         events.subscribe { if (it is Event.PlaceEntered) places.onEntered(it.place) }
     }
