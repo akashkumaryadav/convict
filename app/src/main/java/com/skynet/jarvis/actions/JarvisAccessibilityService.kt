@@ -160,6 +160,24 @@ class JarvisAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /**
+     * First visible, enabled node in the app window whose content description or text equals one of
+     * [labels] (ignoring case) — e.g. a browser's "Forward" button.
+     */
+    fun findLabelled(labels: List<String>): AccessibilityNodeInfo? {
+        val root = appRoot() ?: return null
+        val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
+        var seen = 0
+        while (stack.isNotEmpty() && seen++ < 2_000) {
+            val n = stack.removeLast()
+            val desc = n.contentDescription?.toString()
+            val text = n.text?.toString()
+            if (n.isVisibleToUser && n.isEnabled && labels.any { it.equals(desc, ignoreCase = true) || it.equals(text, ignoreCase = true) }) return n
+            for (i in 0 until n.childCount) n.getChild(i)?.let(stack::add)
+        }
+        return null
+    }
+
     private fun findByDescription(root: AccessibilityNodeInfo, descriptions: List<String>): AccessibilityNodeInfo? {
         val stack = ArrayDeque<AccessibilityNodeInfo>().apply { add(root) }
         while (stack.isNotEmpty()) {

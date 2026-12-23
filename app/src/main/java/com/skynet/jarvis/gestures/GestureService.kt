@@ -102,7 +102,7 @@ class GestureService : LifecycleService() {
 
     companion object {
         private const val ACTIVE_TEXT =
-            "Gesture mode: open palm to arm · then swipe / twist / pinch / point / ✌ · fist = exit. Edit in Skynet → Gestures"
+            "Gesture mode: open palm to arm · then swipe ← back / → forward · ☝ circles = volume · twist / pinch / ✌ · fist = exit. Edit in Skynet → Gestures"
         @Volatile var running = false
             private set
     }

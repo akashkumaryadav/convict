@@ -22,8 +22,9 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class TargetType(val label: String, val screen: Boolean = false, val rotary: Boolean = false) {
     NONE("Do nothing"),
     SMART_NEXT("Next — smart (track / reel / page / swipe)", screen = true, rotary = true),
-    SMART_PREVIOUS("Previous — smart (track / reel / page / Back)", screen = true, rotary = true),
+    SMART_PREVIOUS("Back — smart (Back, or previous track / reel / page)", screen = true, rotary = true),
     BACK("Back", screen = true),
+    FORWARD("Forward — browser forward, else next (track / reel / page)", screen = true),
     HOME("Home", screen = true),
     RECENTS("Recent apps", screen = true),
     NOTIFICATIONS("Notification shade", screen = true),
@@ -148,14 +149,20 @@ class GestureMapping(
     override fun hashCode() = ((global.hashCode() * 31 + apps.hashCode()) * 31 + customGlobal.hashCode()) * 31 + customApps.hashCode()
 
     companion object {
-        /** Reproduces the original fixed behaviour, plus sensible picks for the newer gestures. */
+        /**
+         * Built-in defaults. Swipes follow how you see your hand move: LEFT = go back (Back, or the
+         * previous track / reel / page in media, feed and pager apps), RIGHT = go forward (browser
+         * forward, or the next track / reel / page). Air circles turn the volume like a dial.
+         */
         val DEFAULTS: Map<GestureKind, GestureTarget> = mapOf(
-            GestureKind.SWIPE_LEFT to GestureTarget.of(TargetType.SMART_NEXT),
-            GestureKind.SWIPE_RIGHT to GestureTarget.of(TargetType.SMART_PREVIOUS),
+            GestureKind.SWIPE_LEFT to GestureTarget.of(TargetType.SMART_PREVIOUS),
+            GestureKind.SWIPE_RIGHT to GestureTarget.of(TargetType.FORWARD),
             GestureKind.SWIPE_UP to GestureTarget.of(TargetType.SCROLL_DOWN),
             GestureKind.SWIPE_DOWN to GestureTarget.of(TargetType.SCROLL_UP),
             GestureKind.KNOB_CW to GestureTarget.of(TargetType.VOLUME_UP),
             GestureKind.KNOB_CCW to GestureTarget.of(TargetType.VOLUME_DOWN),
+            GestureKind.CIRCLE_CW to GestureTarget.of(TargetType.VOLUME_UP),
+            GestureKind.CIRCLE_CCW to GestureTarget.of(TargetType.VOLUME_DOWN),
             GestureKind.PINCH to GestureTarget.of(TargetType.MEDIA_PLAY_PAUSE),
             GestureKind.POINT to GestureTarget.NONE,
             GestureKind.V_SIGN to GestureTarget.of(TargetType.SCREENSHOT),

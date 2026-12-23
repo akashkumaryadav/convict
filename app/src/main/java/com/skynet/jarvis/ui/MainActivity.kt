@@ -238,11 +238,12 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Gesture map editor — reached from Home, Setup and Debug (no tab, keeps the bottom bar readable).
-     * @param kind preselect a gesture (opens its target picker); @param pkg preselect an app scope.
+     * @param kind preselect a gesture (opens its target picker); @param pkg preselect an app scope;
+     * @param customId open one of your recorded gestures' picker instead.
      */
-    fun openGestures(kind: GestureKind? = null, pkg: String? = null) {
+    fun openGestures(kind: GestureKind? = null, pkg: String? = null, customId: String? = null) {
         if (currentIndex >= 0) returnTo = currentIndex
-        show(GesturesScreen(this, kind, pkg), SUB_SCREEN)
+        show(GesturesScreen(this, kind, pkg, customId), SUB_SCREEN)
     }
 
     private fun show(screen: Screen, index: Int) {

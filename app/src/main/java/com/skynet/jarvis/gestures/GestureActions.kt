@@ -41,7 +41,7 @@ data class GesturePlan(
  * built-in default. Call [perform]/[plan] on the main thread; everything here is in-memory and
  * non-blocking (commands run on the app scope).
  *
- * Convention for the smart targets: hand moves LEFT = "next / forward", RIGHT = "back / previous".
+ * Swipe defaults follow how you see your hand move: LEFT = back / previous, RIGHT = forward / next.
  */
 class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit = {}) {
     private val app = ctx.applicationContext
@@ -74,6 +74,7 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         if (plan.drivesOtherApp) {
             Audit.record(Category.ACCESSIBILITY, "Gesture: $name → ${plan.description}", pkg, source = "GestureActions", dedupeMs = 1_500)
         }
+        if (g is Gesture.Circle) tick() // a light click per dial step, like a detent
         plan.run()
     }
 
@@ -105,6 +106,7 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
             TargetType.SMART_NEXT -> smart(true, pkg, a11y!!)
             TargetType.SMART_PREVIOUS -> smart(false, pkg, a11y!!)
             TargetType.BACK -> screen("Back") { a11y!!.back() }
+            TargetType.FORWARD -> forward(pkg, a11y!!)
             TargetType.HOME -> screen("Home") { a11y!!.home() }
             TargetType.RECENTS -> screen("Recent apps") { a11y!!.recents() }
             TargetType.NOTIFICATIONS -> screen("Notification shade") { a11y!!.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
@@ -156,6 +158,26 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         else -> screen(if (next) "Swipe screen left (next)" else "Back") {
             if (next) a11y.swipe(0.85f, 0.5f, 0.15f, 0.5f) else a11y.back()
         }
+    }
+
+    /**
+     * Android has no global "forward". In a browser: tap its Forward button (toolbar, or inside the
+     * ⋮ menu). Elsewhere: the smart "next" (track / reel / page / swipe).
+     */
+    private fun forward(pkg: String, a11y: JarvisAccessibilityService): GesturePlan =
+        if (pkg in browsers) screen("Browser forward") { browserForward(a11y) } else smart(true, pkg, a11y)
+
+    private fun browserForward(a11y: JarvisAccessibilityService) {
+        a11y.findLabelled(FORWARD_LABELS)?.let { if (a11y.click(it)) return }
+        val menu = a11y.findLabelled(MENU_LABELS)
+        if (menu == null || !a11y.click(menu)) { DebugLog.log("GESTURE", "forward: no Forward button or menu found"); return }
+        main.postDelayed({
+            val fwd = a11y.findLabelled(FORWARD_LABELS)
+            if (fwd == null || !a11y.click(fwd)) {
+                DebugLog.log("GESTURE", "forward: nothing to go forward to")
+                a11y.back() // close the menu we opened
+            }
+        }, 350)
     }
 
     private fun commandPlan(text: String): GesturePlan {
@@ -218,6 +240,8 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
     }
 
+    private fun tick() = vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+
     private fun buzz(ms: Long) = vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
 
     companion object {
@@ -230,6 +254,15 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         val musicApps = setOf(
             "com.spotify.music", "com.google.android.apps.youtube.music", "com.jio.media.jiobeats",
             "com.bsbportal.music", "com.gaana", "com.amazon.mp3", "com.apple.android.music",
+        )
+        val browsers = setOf(
+            "com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.sec.android.app.sbrowser",
+            "com.sec.android.app.sbrowser.beta", "org.mozilla.firefox", "org.mozilla.firefox_beta",
+            "com.microsoft.emmx", "com.brave.browser", "com.opera.browser", "com.duckduckgo.mobile.android",
+        )
+        private val FORWARD_LABELS = listOf("Forward", "Go forward")
+        private val MENU_LABELS = listOf(
+            "More options", "Customize and control Google Chrome", "Open menu", "Menu", "Main menu", "Tools", "Settings and more",
         )
         val pagers = setOf(
             "com.sec.android.gallery3d", "com.google.android.apps.photos", "com.adobe.reader",

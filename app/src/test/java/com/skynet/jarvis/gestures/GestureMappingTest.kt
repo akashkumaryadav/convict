@@ -13,8 +13,9 @@ class GestureMappingTest {
 
     @Test fun defaultsReproduceOriginalBehaviour() {
         val m = GestureMapping()
-        assertEquals(Resolved(GestureTarget.of(TargetType.SMART_NEXT), MapScope.DEFAULT), m.resolve(GestureKind.SWIPE_LEFT, yt))
-        assertEquals(TargetType.SMART_PREVIOUS, m.resolve(GestureKind.SWIPE_RIGHT, null).target.type)
+        // Swipes follow the owner's words: left = back (smart previous), right = forward.
+        assertEquals(Resolved(GestureTarget.of(TargetType.SMART_PREVIOUS), MapScope.DEFAULT), m.resolve(GestureKind.SWIPE_LEFT, yt))
+        assertEquals(TargetType.FORWARD, m.resolve(GestureKind.SWIPE_RIGHT, null).target.type)
         assertEquals(TargetType.VOLUME_UP, m.resolve(GestureKind.KNOB_CW, null).target.type)
         assertEquals(TargetType.VOLUME_DOWN, m.resolve(GestureKind.KNOB_CCW, null).target.type)
         assertEquals(TargetType.CONFIRM_PENDING, m.resolve(GestureKind.THUMBS_UP, null).target.type)

@@ -92,6 +92,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         val actions = GestureActions(host) { engineRef?.disarm() }
         val cfg = GestureConfig.forSensitivity(g.prefs.gestureSensitivity, g.prefs.gestureMirrored)
         var lastKind: GestureKind? = null
+        var lastCustomId: String? = null
         CustomGestureStore.load(host)
 
         val frame = FrameLayout(context).apply { setBackgroundColor(Neo.SURFACE) }
@@ -108,7 +109,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         val lastGesture = text("", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
         val lastDetail = muted("", 6)
         val assignBtn = pop("Assign this gesture…", Style.SECONDARY, compact = true) {
-            host.openGestures(lastKind) // recorded gestures: opens the map (they're listed under "Your gestures")
+            host.openGestures(lastKind, customId = lastCustomId) // recorded gestures open their own picker
         }.apply { visibility = android.view.View.GONE }
         pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
         val history = mutableListOf<String>()
@@ -137,7 +138,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                 var lastHand: List<P>? = null
                 val engine = GestureEngine(
                     cfg,
-                    onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions, cfg) } },
+                    onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions, cfg); perf(d) } },
                     customs = { CustomGestureStore.library },
                 ) { gesture ->
                     main.post {
@@ -146,8 +147,8 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                         lastGesture.text = "${name(gesture)}  →  ${plan.description}"
                         val from = plan.scope?.let { " · mapping: ${scopeName(it)}" } ?: ""
                         lastDetail.text = "in $pkg$from · " + if (dryRun) "dry run, not performed" else "performed"
-                        gesture.kind?.let { lastKind = it; assignBtn.label = "Assign ${it.label}…"; assignBtn.visibility = android.view.View.VISIBLE }
-                        if (gesture is Gesture.Custom) { lastKind = null; assignBtn.label = "Assign “${gesture.name}”…"; assignBtn.visibility = android.view.View.VISIBLE }
+                        gesture.kind?.let { lastKind = it; lastCustomId = null; assignBtn.label = "Assign ${it.label}…"; assignBtn.visibility = android.view.View.VISIBLE }
+                        if (gesture is Gesture.Custom) { lastKind = null; lastCustomId = gesture.id; assignBtn.label = "Assign “${gesture.name}”…"; assignBtn.visibility = android.view.View.VISIBLE }
                         if (!dryRun) plan.run()
                         DebugLog.log("GESTURE", "[debug${if (dryRun) " dry" else ""}] ${name(gesture)} → ${plan.description}")
                         val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -178,7 +179,9 @@ class DebugScreen(host: MainActivity) : Screen(host) {
             muted("✋ Hold a still open palm ~${cfg.armHoldMs} ms → ARMED (skeleton turns lime)\n" +
                 "Then: swipe ←→↑↓ · claw + twist (knob, ${cfg.knobStepDeg.toInt()}° per step) · 🤏 pinch tap · ☝ point · ✌ V sign\n" +
                 "Any time: 👍 / 👎 hold ${cfg.thumbsHoldMs} ms · ✊ hold ${cfg.exitHoldMs} ms\n" +
-                "Your recorded gestures: poses hold ${cfg.customHoldMs} ms · motions are drawn with the index fingertip after arming\n" +
+                "Air circle: ☝ point and draw circles — one volume step per ${cfg.circleStepDeg.toInt()}°\n" +
+                "Your recorded gestures: poses hold ${cfg.customHoldMs} ms · motions are drawn with the index fingertip after arming · " +
+                "sequences: just do them (after arming unless set to Any time)\n" +
                 "What each one does depends on the gesture map (and the app in front).", 0)
         }
         label("Recent gestures")
@@ -186,6 +189,22 @@ class DebugScreen(host: MainActivity) : Screen(host) {
     }
 
     private fun name(g: Gesture) = g.displayName
+
+    // Sequence matcher cost: logged to PERF once a minute while this readout is live.
+    private var perfAt = 0L
+    private var perfChecks = 0L
+    private var perfNanos = 0L
+
+    private fun perf(d: GestureDiag) {
+        val s = d.sequence ?: return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (perfAt == 0L) { perfAt = now; perfChecks = s.checks; perfNanos = s.checkNanos; return }
+        if (now - perfAt < 60_000) return
+        val n = s.checks - perfChecks
+        if (n > 0) DebugLog.log("PERF", "sequence check avg ${(s.checkNanos - perfNanos) / n / 1000} µs over $n checks " +
+            "(max ${s.maxCheckNanos / 1000} µs, ${CustomGestureStore.library.sequences.size} sequences)")
+        perfAt = now; perfChecks = s.checks; perfNanos = s.checkNanos
+    }
 
     private fun scopeName(s: MapScope) = when (s) {
         MapScope.APP -> "this app"
@@ -217,6 +236,16 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                     "  · last: ${it.gesture.name} d ${"%.3f".format(it.distance)} / ${"%.3f".format(it.threshold)} ${if (it.matches) "MATCH" else "no"}"
                 } ?: ""))
             }
+            d.sequence?.let { s ->
+                val avg = if (s.checks > 0) s.checkNanos / s.checks / 1000 else 0
+                appendLine("sequence  " + (if (s.best == null) "—" else "${s.best}  d ${"%.3f".format(s.distance)} / ${"%.3f".format(s.threshold)}  " +
+                    (if (s.distance <= s.threshold) "UNDER" else "over") +
+                    "  margin ${if (s.margin.isInfinite()) "∞" else "+%.0f%%".format(s.margin * 100)} (≥+${(com.skynet.jarvis.gestures.SeqMath.MARGIN * 100).toInt()}%)"))
+                appendLine("          buffer ${s.bufferFrames} frames / ${"%.1f".format(s.bufferMs / 1000f)} s · check ~$avg µs" +
+                    (s.deferred?.let { " · holding $it" } ?: "") + (s.lastFired?.let { " · last: $it" } ?: ""))
+            }
+            appendLine("circle    ${"%+.0f".format(d.dialDeg)}° / ${cfg.circleStepDeg.toInt()}° ${if (d.dialDeg > 0) "↻ cw" else if (d.dialDeg < 0) "↺ ccw" else ""}" +
+                "  r ${"%.3f".format(d.dialRadius)} (≥${"%.3f".format(d.dialMinRadius)})  steps ${d.dialSteps}")
             val pkg = actions.foregroundApp()
             appendLine("app       $pkg")
             appendLine("a11y      ${com.skynet.jarvis.actions.A11y.state(host).name.lowercase().replace('_', ' ')}")

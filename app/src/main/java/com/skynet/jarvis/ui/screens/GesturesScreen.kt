@@ -37,6 +37,8 @@ import com.skynet.jarvis.gestures.P
 import com.skynet.jarvis.gestures.Pose
 import com.skynet.jarvis.gestures.Poses
 import com.skynet.jarvis.gestures.Resolved
+import com.skynet.jarvis.gestures.SeqMath
+import com.skynet.jarvis.gestures.SequenceRecorder
 import com.skynet.jarvis.gestures.Stroke
 import com.skynet.jarvis.gestures.StrokeTracker
 import com.skynet.jarvis.gestures.TargetType
@@ -56,6 +58,10 @@ import com.skynet.jarvis.ui.neo.pop
 import com.skynet.jarvis.ui.neo.spacer
 import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
+import com.skynet.jarvis.ui.neo.breathe
+import com.skynet.jarvis.ui.neo.enter
+import com.skynet.jarvis.ui.neo.enterChildren
+import android.view.View
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,6 +80,8 @@ class GesturesScreen(
     host: MainActivity,
     private val preselect: GestureKind? = null,
     preselectPkg: String? = null,
+    /** Open this recorded gesture's own action picker (Debug's "Assign"). */
+    private val preselectCustom: String? = null,
 ) : Screen(host) {
     /** null = Global. */
     private var scopePkg: String? = preselectPkg?.takeIf { it != host.packageName && it != "unknown" }
@@ -119,7 +127,7 @@ class GesturesScreen(
         GestureKind.entries.forEach { body.gestureCard(it, map) }
         body.card(accentTop = Neo.CRIT) {
             label("Reset")
-            muted("Back to the built-in gestures: swipe = next/back, knob = volume, pinch = play/pause, " +
+            muted("Back to the built-in gestures: swipe left = back, right = forward, knob / air circle = volume, pinch = play/pause, " +
                 "✌ = screenshot, 👍 = confirm, 👎 = cancel, fist = exit.")
             pop("Reset everything to defaults", Style.DANGER, compact = true, bottomDp = 0) {
                 host.confirm("Reset all gestures?", "Removes every global and per-app mapping.", "Reset") {
@@ -127,9 +135,10 @@ class GesturesScreen(
                 }
             }
         }
-        if (preselect != null && !autoOpened) {
-            autoOpened = true
-            body.post { pickTarget(preselect) }
+        if (!autoOpened) {
+            val custom = preselectCustom?.let(CustomGestureStore::byId)
+            if (custom != null) { autoOpened = true; body.post { pickTarget(slot(custom)) } }
+            else if (preselect != null) { autoOpened = true; body.post { pickTarget(preselect) } }
         }
     }
 
@@ -232,7 +241,8 @@ class GesturesScreen(
     )
 
     private fun slot(kind: GestureKind) = Slot(
-        "${kind.emoji} ${kind.label}", kind == GestureKind.KNOB_CW || kind == GestureKind.KNOB_CCW, false,
+        "${kind.emoji} ${kind.label}",
+        kind == GestureKind.KNOB_CW || kind == GestureKind.KNOB_CCW || kind == GestureKind.CIRCLE_CW || kind == GestureKind.CIRCLE_CCW, false,
         { GestureMap.current.at(it, kind) }, { GestureMap.current.resolve(kind, it) },
         { p, t -> GestureMap.set(host, p, kind, t) }, { actions.plan(kind, it) },
     )
@@ -324,9 +334,9 @@ class GesturesScreen(
         val list = CustomGestureStore.current
         card(accentTop = Neo.ACCENT) {
             label("Your gestures")
-            muted("Record your own: a still hand pose (e.g. 🤘), or a shape you draw in the air with your index " +
-                "finger after arming (circle, Z, ✓). Then pick what it does, like any other gesture. " +
-                "Templates stay on this phone.", 10)
+            muted("Record your own: a sequence — a short movement of your whole hand (open palm → fist → open palm, " +
+                "a wave, turning your hand over, counting 1-2-3) — a still hand pose (e.g. 🤘), or a shape you draw " +
+                "with your index fingertip. Then pick what it does, like any other gesture. Templates stay on this phone.", 10)
             pop("Record new gesture", Style.PRIMARY, compact = true, bottomDp = 0) { newGestureDialog() }
         }
         list.forEach { customCard(it) }
@@ -337,7 +347,13 @@ class GesturesScreen(
         muted(when (c.kind) {
             CustomKind.POSE -> "Hand pose · hold still briefly · " + if (c.needsArm) "after arming (hold open palm)" else "works any time"
             CustomKind.MOTION -> "Motion · draw it with your index fingertip after arming"
+            CustomKind.SEQUENCE -> "Sequence · ${"%.1f".format(c.durations.average().takeIf { !it.isNaN() }?.div(1000) ?: 1.0)} s of movement · " +
+                if (c.needsArm) "after arming (hold open palm)" else "works any time"
         }, 6)
+        if (c.kind == CustomKind.SEQUENCE) {
+            addView(SkeletonReplayView(context, c.takes.first(), c.durations.firstOrNull() ?: 1_000L),
+                LinearLayout.LayoutParams(Neo.dp(context, 120), Neo.dp(context, 120)).apply { bottomMargin = Neo.dp(context, 8) })
+        }
         status(
             when (c.consistency) { Consistency.GOOD -> true; Consistency.OK -> null; Consistency.POOR -> false },
             "${c.consistency.label.substringBefore(" —")} · spread ${"%.2f".format(c.spread)} · match under ${"%.2f".format(c.threshold)}", 8,
@@ -348,7 +364,7 @@ class GesturesScreen(
         chips(listOf("Strict", "Normal", "Relaxed"), c.sensitivity) { i ->
             CustomGestureStore.edit(host, c.id) { it.copy(sensitivity = i) }; render()
         }
-        if (c.kind == CustomKind.POSE) {
+        if (c.kind == CustomKind.POSE || c.kind == CustomKind.SEQUENCE) {
             chips(listOf("After arming", "Any time"), if (c.needsArm) 0 else 1) { i ->
                 CustomGestureStore.edit(host, c.id) { it.copy(needsArm = i == 0) }; render()
             }
@@ -375,14 +391,27 @@ class GesturesScreen(
     private fun newGestureDialog() {
         val input = nameInput("")
         fun name() = input.text.toString().trim().ifEmpty { "Gesture ${CustomGestureStore.current.size + 1}" }.take(40)
+        val kinds = listOf(CustomKind.SEQUENCE, CustomKind.POSE, CustomKind.MOTION)
+        val about = listOf(
+            "A short movement of your whole hand — e.g. open palm → fist → open palm, a wave, turning your hand " +
+                "over, pinch then pull down, counting 1-2-3. You'll do it 3 times.",
+            "A still hand shape (e.g. 🤘). You'll hold it 3 times.",
+            "A shape drawn in the air with your index fingertip (Z, ✓, star). You'll draw it 3 times.",
+        )
+        var kind = CustomKind.SEQUENCE
+        val box = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Neo.dp(host, 20); setPadding(p, Neo.dp(host, 8), p, 0)
+        }
+        box.addView(input)
+        box.spacer(10)
+        lateinit var desc: android.widget.TextView
+        box.chips(kinds.map { it.label }, 0) { i -> kind = kinds[i]; desc.text = about[i] }
+        desc = box.muted(about[0], 0)
         AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Record a new gesture")
-            .setMessage("Name it, then choose what kind:\n\n" +
-                "• Hand pose — a still hand shape. You'll hold it 3 times.\n" +
-                "• Motion — a shape drawn in the air with your index finger. You'll draw it 3 times.")
-            .setView(input)
-            .setPositiveButton("Hand pose") { _, _ -> record(name(), CustomKind.POSE, null) }
-            .setNeutralButton("Motion") { _, _ -> record(name(), CustomKind.MOTION, null) }
+            .setView(box)
+            .setPositiveButton("Record") { _, _ -> record(name(), kind, null) }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -412,25 +441,39 @@ class GesturesScreen(
     }
 
     /** One captured take: a normalized template (+ facts used for warnings). */
-    private class Take(val template: FloatArray, val angle: Float = 0f, val builtIn: Pose = Pose.OTHER, val straightness: Float = 0f)
+    private class Take(
+        val template: FloatArray,
+        val angle: Float = 0f,
+        val builtIn: Pose = Pose.OTHER,
+        val straightness: Float = 0f,
+        val durationMs: Long = 0,
+    )
+
+    /** UI bits the sequence capture drives (REC dot, timeline). */
+    private class RecUi(val row: LinearLayout, val dot: View, val timeline: RecTimeline, val big: android.widget.TextView)
 
     /**
-     * Camera + skeleton → 3-2-1 → capture, three times. Poses: ~0.8 s of frames averaged per take.
-     * Motions: the first finished fingertip stroke (same segmentation as recognition).
+     * Camera + skeleton → 3-2-1 → capture, until all three takes exist ([prior] keeps takes you
+     * aren't redoing). Poses: ~0.8 s of frames averaged per take. Motions: the first finished
+     * fingertip stroke (same segmentation as recognition). Sequences: an auto-trimmed clip.
      */
-    private fun record(name: String, kind: CustomKind, existing: CustomGesture?) {
+    private fun record(name: String, kind: CustomKind, existing: CustomGesture?, prior: List<Take?> = List(3) { null }) {
         host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
             stopRecorder()
             val cfg = GestureConfig.forSensitivity(g.prefs.gestureSensitivity, g.prefs.gestureMirrored)
+            val redo = prior.count { it != null } == 2
             body.removeAllViews()
             body.card(accentTop = Neo.ACCENT) {
-                label(if (existing != null) "Re-recording" else "Recording")
+                label(when { redo -> "Redo take ${prior.indexOfFirst { it == null } + 1}"; existing != null -> "Re-recording"; else -> "Recording" })
                 text("✦  $name", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
                 muted(when (kind) {
                     CustomKind.POSE -> "Show the pose to the front camera, about an arm's length away. When the count " +
                         "reaches HOLD, keep it still for a moment. Three takes — change your hand's position a little between them."
                     CustomKind.MOTION -> "When you see GO, draw the shape with your index fingertip at a natural speed, " +
                         "then hold still. Three takes — draw it the way you'll really do it."
+                    CustomKind.SEQUENCE -> "After the countdown, show your hand, then do the whole sequence at a natural pace " +
+                        "and hold still at the end. Recording starts when you move and stops when you're still (max 5 s). " +
+                        "Use the hand you'll really use."
                 }, 0)
             }
             val frame = FrameLayout(host).apply { setBackgroundColor(Neo.SURFACE) }
@@ -447,6 +490,17 @@ class GesturesScreen(
             frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
             frame.addView(big, FrameLayout.LayoutParams(-1, -1))
             body.addView(frame, LinearLayout.LayoutParams(-1, Neo.dp(host, 380)).apply { bottomMargin = Neo.dp(host, 12) })
+            val recUi = if (kind == CustomKind.SEQUENCE) {
+                val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.INVISIBLE }
+                val dot = View(host).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Neo.CRIT) } }
+                row.addView(dot, LinearLayout.LayoutParams(Neo.dp(host, 10), Neo.dp(host, 10)).apply { rightMargin = Neo.dp(host, 8) })
+                row.addView(android.widget.TextView(host).apply { text = "REC"; textSize = 11f; typeface = Neo.bold; letterSpacing = 0.14f; setTextColor(Neo.TEXT) },
+                    LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Neo.dp(host, 10) })
+                val tl = RecTimeline(host)
+                row.addView(tl, LinearLayout.LayoutParams(0, Neo.dp(host, 6), 1f))
+                body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Neo.dp(host, 12) })
+                RecUi(row, dot, tl, big)
+            } else null
             val status = body.status(null, "Opening camera…", 6)
             val takesView = body.mono("", 12)
             body.pop("Cancel", Style.SECONDARY, compact = true) { stopRecorder(); render() }
@@ -464,7 +518,7 @@ class GesturesScreen(
                 big.text = ""
                 recJob = null
                 stopRecorder()
-                body.pop("Try again", Style.PRIMARY, compact = true) { record(name, kind, existing) }
+                body.pop("Try again", Style.PRIMARY, compact = true) { record(name, kind, existing, prior) }
             }
 
             val wasRunning = GestureService.running
@@ -488,35 +542,47 @@ class GesturesScreen(
                     return@launch
                 }
 
-                val takes = mutableListOf<Take>()
+                val slots = prior.toMutableList()
+                fun progressText() = slots.indices.joinToString("\n") { i ->
+                    val tk = slots[i]
+                    "Take ${i + 1} " + when {
+                        tk == null -> "…"
+                        kind == CustomKind.POSE -> "✓  (built-in reading: ${tk.builtIn.name})"
+                        kind == CustomKind.SEQUENCE -> "✓  (${"%.1f".format(tk.durationMs / 1000f)} s)"
+                        else -> "✓"
+                    }
+                }
+                takesView.text = progressText()
                 var misses = 0
-                while (takes.size < 3) {
+                while (slots.any { it == null }) {
+                    val idx = slots.indexOfFirst { it == null }
                     if (misses >= 5) { giveUp("Couldn't capture a clean take. Try better light, with your whole hand in view."); return@launch }
-                    say(null, "Take ${takes.size + 1} of 3 — get ready")
+                    say(null, "Take ${idx + 1} of 3 — get ready")
                     for (c in 3 downTo 1) { big.text = "$c"; delay(900) }
+                    var why: String? = null
                     val take = when (kind) {
                         CustomKind.POSE -> { big.text = "HOLD"; say(null, "Hold it still…"); capturePose(cfg) }
                         CustomKind.MOTION -> { big.text = "GO"; say(null, "Draw it now, then hold still…"); captureMotion() }
+                        CustomKind.SEQUENCE -> captureSequence(recUi!!, ::say).also { why = it.second }.first
                     }
                     if (take == null) {
                         misses++
                         big.text = ""
-                        say(false, if (kind == CustomKind.POSE) "Couldn't see your hand clearly — let's do that take again."
+                        say(false, why ?: if (kind == CustomKind.POSE) "Couldn't see your hand clearly — let's do that take again."
                             else "Didn't catch a drawn shape (too small, too quick or too long) — again.")
-                        delay(1_500)
+                        delay(1_800)
                         continue
                     }
-                    takes += take
+                    slots[idx] = take
                     big.text = "✓"
-                    takesView.text = takes.indices.joinToString("\n") { i ->
-                        "Take ${i + 1} ✓" + if (kind == CustomKind.POSE) "  (built-in reading: ${takes[i].builtIn.name})" else ""
-                    }
+                    big.pop()
+                    takesView.text = progressText()
                     delay(700)
                 }
                 big.text = ""
                 recJob = null // (don't cancel ourselves)
                 stopRecorder() // camera off (and background gesture mode back on) before review
-                review(name, kind, existing, takes)
+                review(name, kind, existing, slots.map { it!! })
             }
         }
     }
@@ -545,6 +611,46 @@ class GesturesScreen(
         return Take(n, straightness = s.straightness)
     }
 
+    /**
+     * One auto-trimmed sequence clip: waits for the hand, starts when it moves, stops when it's still
+     * (or leaves / 5 s). Drives the REC dot (breathing) and the timeline. Returns the take or why not.
+     */
+    private suspend fun captureSequence(ui: RecUi, say: (Boolean?, String) -> Unit): Pair<Take?, String?> {
+        val rec = SequenceRecorder()
+        val done = CompletableDeferred<Unit>()
+        var shown: SequenceRecorder.State? = null // main thread only
+        var breath: android.animation.Animator? = null
+        ui.timeline.setProgress(0f, false)
+        sink = { h, ts ->
+            val st = rec.feed(h, ts)
+            val p = rec.progress(ts)
+            main.post {
+                if (st != shown) {
+                    shown = st
+                    when (st) {
+                        SequenceRecorder.State.WAIT_HAND -> { ui.big.text = "✋"; say(null, "Show your hand to the camera…") }
+                        SequenceRecorder.State.WAIT_MOVE -> { ui.big.text = "GO"; say(null, "Do the sequence now, then hold still…") }
+                        SequenceRecorder.State.RECORDING -> {
+                            ui.big.text = ""
+                            if (ui.row.visibility != View.VISIBLE) ui.row.enter(riseDp = 4)
+                            breath?.cancel(); breath = ui.dot.breathe(min = 0.25f, periodMs = 1_000)
+                            say(null, "Recording — hold still at the end")
+                        }
+                        else -> { breath?.cancel(); breath = null }
+                    }
+                }
+                ui.timeline.setProgress(p, st == SequenceRecorder.State.RECORDING)
+            }
+            if (st == SequenceRecorder.State.DONE || st == SequenceRecorder.State.FAILED) done.complete(Unit)
+        }
+        val finished = withTimeoutOrNull(15_000) { done.await() } != null
+        sink = null
+        main.post { breath?.cancel(); breath = null }
+        val tk = rec.take
+        if (tk != null) return Take(tk.frames, durationMs = tk.durationMs) to null
+        return null to (rec.failure ?: if (!finished) "Didn't catch a complete sequence — again." else null)
+    }
+
     /** After 3 takes: consistency, conflicts with built-ins / your other gestures, then Save. */
     private fun review(name: String, kind: CustomKind, existing: CustomGesture?, takes: List<Take>) {
         val templates = takes.map { it.template }
@@ -557,28 +663,36 @@ class GesturesScreen(
             sensitivity = existing?.sensitivity ?: 1,
             needsArm = existing?.needsArm ?: true,
             createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            durations = if (kind == CustomKind.SEQUENCE) takes.map { it.durationMs } else emptyList(),
         )
         var blocked: String? = null
         val warnings = mutableListOf<String>()
-        if (kind == CustomKind.POSE) {
-            val counts = takes.map { it.builtIn }.filter { it != Pose.OTHER }.groupingBy { it }.eachCount()
-            val (top, n) = counts.maxByOrNull { it.value }?.toPair() ?: (Pose.OTHER to 0)
-            when {
-                top == Pose.CLAW && n >= 2 -> warnings += "Looks like the claw used for the volume knob — it will only work while NOT armed."
-                n >= 2 -> blocked = "Skynet already reads this as the built-in ${builtInName(top)}, which always wins — " +
-                    "this recording would never fire. Record a different shape."
-                n == 1 -> warnings += "One take looked like the built-in ${builtInName(top)}. If they get confused, record a more distinct shape."
+        when (kind) {
+            CustomKind.POSE -> {
+                val counts = takes.map { it.builtIn }.filter { it != Pose.OTHER }.groupingBy { it }.eachCount()
+                val (top, n) = counts.maxByOrNull { it.value }?.toPair() ?: (Pose.OTHER to 0)
+                when {
+                    top == Pose.CLAW && n >= 2 -> warnings += "Looks like the claw used for the volume knob — it will only work while NOT armed."
+                    n >= 2 -> blocked = "Skynet already reads this as the built-in ${builtInName(top)}, which always wins — " +
+                        "this recording would never fire. Record a different shape."
+                    n == 1 -> warnings += "One take looked like the built-in ${builtInName(top)}. If they get confused, record a more distinct shape."
+                }
             }
-        } else {
-            if (takes.map { it.straightness }.average() > 0.85) warnings +=
+            CustomKind.MOTION -> if (takes.map { it.straightness }.average() > 0.85) warnings +=
                 "This is almost a straight line, like a swipe. While armed it will take over the built-in swipe in that direction."
+            CustomKind.SEQUENCE -> {
+                if (templates.count(SeqMath::isStillPose) >= 2) warnings +=
+                    "Your hand barely changes — this is basically one still pose. Record it as a Hand pose instead."
+                else if (templates.count(SeqMath::isSwipeLike) >= 2) warnings +=
+                    "This is basically a plain swipe — the built-in swipes already do that. Add a shape change or a turn."
+            }
         }
         CustomGestureStore.library.closestTo(kind, templates, draft.angles, existing?.id)?.let { (other, d) ->
             if (d < maxOf(draft.threshold, other.threshold) * 1.2f) warnings +=
                 "Very close to your “${other.name}” (difference ${"%.2f".format(d)}) — they may be confused."
         }
         // How far each take is from the others (spot the odd one out).
-        val perTake = templates.indices.map { i ->
+        val perTake = if (kind == CustomKind.SEQUENCE) SeqMath.leaveOneOut(templates) else templates.indices.map { i ->
             templates.indices.filter { it != i }.maxOf { j ->
                 if (kind == CustomKind.POSE) CustomMath.poseDistance(templates[i], templates[j]) else CustomMath.dtw(templates[i], templates[j])
             }
@@ -592,8 +706,27 @@ class GesturesScreen(
                 when (draft.consistency) { Consistency.GOOD -> true; Consistency.OK -> null; Consistency.POOR -> false },
                 draft.consistency.label, 4,
             )
-            mono(perTake.mapIndexed { i, d -> "take ${i + 1}  ${"%.3f".format(d)}" }.joinToString("   ") +
-                "\nspread ${"%.3f".format(spread)} → matches under ${"%.3f".format(draft.threshold)}", 8)
+            if (kind == CustomKind.SEQUENCE) {
+                // A looping replay per take, its distance to the closest other take, and a redo button.
+                val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+                takes.forEachIndexed { i, tk ->
+                    val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                    col.addView(SkeletonReplayView(context, tk.template, tk.durationMs), LinearLayout.LayoutParams(-1, Neo.dp(context, 130)).apply { bottomMargin = Neo.dp(context, 6) })
+                    val d = perTake[i]
+                    val ok = when { d <= draft.threshold * 0.7f -> true; d <= draft.threshold -> null; else -> false }
+                    col.status(ok, "Take ${i + 1} · ${"%.2f".format(d)} · ${"%.1f".format(tk.durationMs / 1000f)} s", 6)
+                    val redo = NeoPopButton(context, "Redo", Style.SECONDARY, compact = true)
+                    redo.setOnClickListener { record(name, kind, existing, takes.mapIndexed { j, t -> if (j == i) null else t }) }
+                    col.addView(redo, LinearLayout.LayoutParams(-1, -2))
+                    row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) leftMargin = Neo.dp(context, 8) })
+                }
+                addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Neo.dp(context, 10) })
+                row.enterChildren()
+                mono("leave-one-out spread ${"%.3f".format(spread)} → matches under ${"%.3f".format(draft.threshold)}", 8)
+            } else {
+                mono(perTake.mapIndexed { i, d -> "take ${i + 1}  ${"%.3f".format(d)}" }.joinToString("   ") +
+                    "\nspread ${"%.3f".format(spread)} → matches under ${"%.3f".format(draft.threshold)}", 8)
+            }
             blocked?.let { status(false, it, 6) }
             warnings.forEach { status(null, it, 6) }
             if (blocked == null) {

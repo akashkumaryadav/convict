@@ -26,12 +26,17 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** A user-recorded gesture: a still hand shape, or a path drawn with the index fingertip. */
-enum class CustomKind(val label: String) { POSE("Hand pose"), MOTION("Motion") }
+/**
+ * A user-recorded gesture: a still hand shape, a path drawn with the index fingertip, or a sequence
+ * (a short clip of the whole hand moving / changing shape — see [SeqMath]).
+ */
+enum class CustomKind(val label: String) { POSE("Hand pose"), MOTION("Motion"), SEQUENCE("Sequence") }
 
 /**
  * One recorded gesture. [takes] are already normalized (see [CustomMath]):
  *  - POSE: 42 floats each (x,y of 21 landmarks; wrist at 0,0, palm length 1, wrist→middle knuckle pointing up)
  *  - MOTION: 2 × [CustomMath.MOTION_POINTS] floats each (resampled fingertip path, centred, size 1)
+ *  - SEQUENCE: [SeqMath.TAKE_FLOATS] floats each ([SeqMath.FRAMES] frames × [SeqMath.F] features)
  * [angles] (POSE only) = the hand's image-plane direction (wrist→middle knuckle, radians) per take,
  * used to keep e.g. "thumb up" and "thumb down" apart even though their shapes are the same.
  */
@@ -47,6 +52,8 @@ data class CustomGesture(
     /** Poses only count after arming (hold an open palm), like ☝ / ✌. Motions always need arming. */
     val needsArm: Boolean = true,
     val createdAt: Long = 0,
+    /** SEQUENCE only: how long each take lasted (ms) — sets the live search window and DTW band. */
+    val durations: List<Long> = emptyList(),
 ) {
     val threshold: Float get() = CustomMath.threshold(kind, spread, sensitivity)
     val consistency: Consistency get() = CustomMath.consistency(kind, spread)
@@ -263,6 +270,7 @@ object CustomMath {
 
     /** Largest distance between any two takes (how differently you made the gesture). */
     fun spread(kind: CustomKind, takes: List<FloatArray>): Float {
+        if (kind == CustomKind.SEQUENCE) return SeqMath.spread(takes)
         var worst = 0f
         for (i in takes.indices) for (j in i + 1 until takes.size) {
             val d = if (kind == CustomKind.POSE) poseDistance(takes[i], takes[j]) else dtw(takes[i], takes[j])
@@ -280,6 +288,7 @@ object CustomMath {
         val base = when (kind) {
             CustomKind.POSE -> (POSE_BASE + POSE_K * spread).coerceIn(POSE_MIN, POSE_MAX)
             CustomKind.MOTION -> (MOTION_BASE + MOTION_K * spread).coerceIn(MOTION_MIN, MOTION_MAX)
+            CustomKind.SEQUENCE -> return SeqMath.threshold(spread, sensitivity)
         }
         return base * sensitivityFactor(sensitivity)
     }
@@ -289,6 +298,7 @@ object CustomMath {
     fun consistency(kind: CustomKind, spread: Float): Consistency = when (kind) {
         CustomKind.POSE -> when { spread <= 0.08f -> Consistency.GOOD; spread <= 0.14f -> Consistency.OK; else -> Consistency.POOR }
         CustomKind.MOTION -> when { spread <= 0.10f -> Consistency.GOOD; spread <= 0.16f -> Consistency.OK; else -> Consistency.POOR }
+        CustomKind.SEQUENCE -> SeqMath.consistency(spread)
     }
 
     const val POSE_BASE = 0.10f
@@ -316,9 +326,16 @@ class CustomLibrary(val gestures: List<CustomGesture>) {
     private val motions: List<MotionT> = gestures.filter { it.kind == CustomKind.MOTION && it.takes.isNotEmpty() }
         .map { MotionT(it, it.takes, it.threshold) }
 
+    /** Compiled sequences (templates re-anchored at their end), read by [SequenceMatcher]. */
+    val sequences: List<SeqTemplate> = gestures.filter { it.kind == CustomKind.SEQUENCE && it.takes.isNotEmpty() }.map { g ->
+        val dur = LongArray(g.takes.size) { g.durations.getOrElse(it) { 1_000L }.coerceIn(200L, 6_000L) }
+        SeqTemplate(g, g.takes.mapIndexed { i, t -> SeqMath.compile(t, dur[i]) }, dur, g.threshold)
+    }
+
     val hasPoses: Boolean get() = poses.isNotEmpty()
     val hasMotions: Boolean get() = motions.isNotEmpty()
-    val isEmpty: Boolean get() = poses.isEmpty() && motions.isEmpty()
+    val hasSequences: Boolean get() = sequences.isNotEmpty()
+    val isEmpty: Boolean get() = poses.isEmpty() && motions.isEmpty() && sequences.isEmpty()
 
     /**
      * Best custom pose for this hand, or null if there are none (or the hand's direction fits no
@@ -380,6 +397,14 @@ class CustomLibrary(val gestures: List<CustomGesture>) {
                 if (m.g.id == excludeId) continue
                 val d = takes.minOf { t -> m.templates.minOf { CustomMath.dtw(t, it) } }
                 if (d < (best?.second ?: Float.MAX_VALUE)) best = m.g to d
+            }
+            CustomKind.SEQUENCE -> {
+                val live = takes.map(SeqMath::endAnchored)
+                for (s in sequences) {
+                    if (s.g.id == excludeId) continue
+                    val d = live.minOf { t -> s.takes.minOf { SeqMath.dtw(t, it) } }
+                    if (d < (best?.second ?: Float.MAX_VALUE)) best = s.g to d
+                }
             }
         }
         return best
@@ -468,6 +493,7 @@ object CustomGestureJson {
                     put("arm", JsonPrimitive(g.needsArm))
                     put("created", JsonPrimitive(g.createdAt))
                     put("angles", buildJsonArray { g.angles.forEach { add(JsonPrimitive(r(it))) } })
+                    if (g.durations.isNotEmpty()) put("dur", buildJsonArray { g.durations.forEach { add(JsonPrimitive(it)) } })
                     put("takes", buildJsonArray { g.takes.forEach { t -> add(buildJsonArray { t.forEach { add(JsonPrimitive(r(it))) } }) } })
                 })
             }
@@ -482,7 +508,11 @@ object CustomGestureJson {
             runCatching {
                 val o = e.jsonObject
                 val kind = CustomKind.valueOf(o["kind"]!!.jsonPrimitive.content)
-                val size = if (kind == CustomKind.POSE) CustomMath.POSE_FLOATS else 2 * CustomMath.MOTION_POINTS
+                val size = when (kind) {
+                    CustomKind.POSE -> CustomMath.POSE_FLOATS
+                    CustomKind.MOTION -> 2 * CustomMath.MOTION_POINTS
+                    CustomKind.SEQUENCE -> SeqMath.TAKE_FLOATS
+                }
                 val takes = o["takes"]!!.jsonArray.map { t -> t.jsonArray.map { it.jsonPrimitive.floatOrNull!! }.toFloatArray() }
                     .filter { it.size == size }
                 if (takes.isEmpty()) return@runCatching null
@@ -496,6 +526,7 @@ object CustomGestureJson {
                     sensitivity = ((o["sens"] as? JsonPrimitive)?.intOrNull ?: 1).coerceIn(0, 2),
                     needsArm = (o["arm"] as? JsonPrimitive)?.booleanOrNull ?: true,
                     createdAt = (o["created"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                    durations = (o["dur"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.longOrNull }.orEmpty(),
                 )
             }.getOrNull()
         }.distinctBy { it.id }
