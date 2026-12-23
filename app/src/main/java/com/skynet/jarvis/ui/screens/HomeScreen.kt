@@ -49,7 +49,7 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 host.startForegroundService(Intent(host, GestureService::class.java))
             }
         }
-        pop("✋ Gesture map — choose what each gesture does", Style.SECONDARY, compact = true, bottomDp = 22) { host.openGestures() }
+        pop("Gesture map", Style.SECONDARY, compact = true, bottomDp = 22) { host.openGestures() }
         scope.launch {
             while (isActive) {
                 listen.label = if (JarvisService.running) "● Listening — tap to stop" else "○ Not listening — tap to start"
