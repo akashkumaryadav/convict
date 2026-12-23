@@ -309,7 +309,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Live log ─────────────────────────
     private fun LinearLayout.log() {
-        val filters = listOf("All", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET")
+        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET")
         var f = 0
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {

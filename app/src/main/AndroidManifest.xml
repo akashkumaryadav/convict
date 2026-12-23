@@ -61,6 +61,12 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         tools:targetApi="35">
 
+        <!-- On-device LLM GPU backend (MediaPipe → OpenCL on Adreno). Apps targeting 31+ must
+             declare vendor native libs or the GPU delegate can't load and inference falls back to CPU. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

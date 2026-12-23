@@ -3,7 +3,10 @@ package com.skynet.jarvis.voice
 import android.media.AudioManager
 import android.media.ToneGenerator
 import com.skynet.jarvis.brain.CommandRouter
+import com.skynet.jarvis.brain.FastParser
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.Lang
+import com.skynet.jarvis.core.Perf
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One conversational turn: beep → listen → understand → (confirm) → act → speak. */
@@ -15,11 +18,14 @@ class VoiceSession(
     private val busy = AtomicBoolean(false)
     private val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
 
-    suspend fun run() {
+    /** @param trigger what started the turn ("wake word", "talk button") — for the PERF trace. */
+    suspend fun run(trigger: String = "talk") {
         if (!busy.compareAndSet(false, true)) return
+        if (!Perf.active) Perf.begin(trigger)
         try {
             tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-            val heard = speech.listenOnce()
+            // A partial that FastParser already understands is acted on without waiting for silence.
+            val heard = speech.listen(earlyAccept = ::fastUnderstood)
             if (heard.isNullOrBlank()) {
                 DebugLog.log("VOICE", "heard nothing (${speech.lastError ?: "silence"})")
                 tone.startTone(ToneGenerator.TONE_PROP_NACK, 150)
@@ -27,14 +33,29 @@ class VoiceSession(
             }
             DebugLog.log("VOICE", "heard: \"$heard\"")
             val reply = router.handle(heard) { question ->
+                Perf.mark("confirmation asked")
                 speaker.sayAndWait(question)
                 tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-                speech.listenOnce()
+                speech.listen(earlyAccept = ::clearAnswer).also { Perf.mark("confirmation heard", it) }
             }
             DebugLog.log("VOICE", "reply: \"$reply\"")
+            Perf.mark("reply ready")
             speaker.sayAndWait(reply)
         } finally {
+            Perf.end()
             busy.set(false)
+        }
+    }
+
+    companion object {
+        fun fastUnderstood(partial: String): Boolean = FastParser.parse(partial) != null
+
+        /** A partial that is unmistakably yes or no (confirmation answers). */
+        fun clearAnswer(partial: String): Boolean {
+            val a = partial.lowercase().trim()
+            val no = a == "no" || a.startsWith("no ") || a == "nope" || a == "cancel" ||
+                a.contains("nahi") || a.contains("नहीं") || a.startsWith("mat ")
+            return no || Lang.isYes(a)
         }
     }
 }

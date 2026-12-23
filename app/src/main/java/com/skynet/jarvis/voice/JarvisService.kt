@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
+import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.events.CallMonitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,6 +21,7 @@ class JarvisService : LifecycleService() {
     private lateinit var wake: WakeWordDetector
     private lateinit var session: VoiceSession
     private lateinit var calls: CallMonitor
+    private lateinit var speech: SpeechInput
 
     override fun onCreate() {
         super.onCreate()
@@ -30,8 +32,13 @@ class JarvisService : LifecycleService() {
         )
         running = true
         val g = JarvisApp.graph
-        session = VoiceSession(SpeechInput(this, g.prefs), g.speaker, g.router)
-        wake = WakeWordDetector(this) { onWake() }
+        // Keep the LLM resident while the assistant is on, and start loading it now so the
+        // first complex command doesn't pay the multi-second cold load.
+        g.llm.keepResident = true
+        g.llm.warmUp("service start")
+        speech = SpeechInput(this, g.prefs, keepWarm = true)
+        session = VoiceSession(speech, g.speaker, g.router)
+        wake = WakeWordDetector(this) { onWake("wake word") }
         // Release the mic during phone calls; resume afterwards.
         calls = CallMonitor(this, g.events) { inCall -> if (inCall) wake.stop() else startWake() }
         calls.start()
@@ -42,7 +49,7 @@ class JarvisService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            ACTION_TALK -> onWake()
+            ACTION_TALK -> { Perf.begin("talk button"); onWake("talk button") }
             ACTION_RELOAD -> { wake.release(); startWake() } // new wake-word model installed
         }
         return START_STICKY
@@ -61,16 +68,24 @@ class JarvisService : LifecycleService() {
         }
     }
 
-    private fun onWake() {
+    private fun onWake(trigger: String) {
+        JarvisApp.graph.llm.warmUp(trigger) // no-op if already resident (e.g. after trim-memory unload)
         lifecycleScope.launch {
             wake.stop()
-            session.run()
+            session.run(trigger)
             if (!calls.inCall) wake.start()
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        JarvisApp.graph.llm.onTrimMemory(level)
+    }
+
     override fun onDestroy() {
         running = false
+        JarvisApp.graph.llm.keepResident = false // idle-unload after 15 min from now
+        speech.release()
         wake.release()
         calls.stop()
         super.onDestroy()

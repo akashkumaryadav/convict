@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.Perf
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -68,6 +69,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
             val now = SystemClock.uptimeMillis()
             if (now - lastWake < 2000) return
             lastWake = now
+            Perf.begin("wake word ($field)")
             DebugLog.log("VOICE", "wake word \"$WORD\" heard ($field)")
             stop() // release the mic for the command recognizer
             onWake()

@@ -3,8 +3,10 @@ package com.skynet.jarvis.brain
 import android.util.Log
 import com.skynet.jarvis.core.Memory
 import com.skynet.jarvis.events.Places
+import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleJson
+import com.skynet.jarvis.rules.Trigger
 
 /** Natural language → [Rule] using the on-device LLM. */
 class RuleCompiler(
@@ -14,26 +16,53 @@ class RuleCompiler(
 ) {
     val available get() = llm.available
 
-    suspend fun compile(utterance: String): Rule? = compileRaw(utterance).second
+    /** Raw model output, parsed rule, and LLM timings. */
+    data class Compiled(val raw: String?, val rule: Rule?, val stats: LlmBrain.JsonResult?)
+
+    suspend fun compile(utterance: String): Rule? = compileDetailed(utterance).rule
 
     /** Returns the model's raw output too — shown in Debug → Command lab. */
-    suspend fun compileRaw(utterance: String): Pair<String?, Rule?> {
-        val prompt = Prompts.compile(utterance, memory.summary(), places.names().ifEmpty { "(none)" })
-        val raw = llm.generate(prompt) ?: return null to null
-        Log.d("Skynet", "LLM rule: $raw")
-        return raw to parse(raw)
+    suspend fun compileRaw(utterance: String): Pair<String?, Rule?> =
+        compileDetailed(utterance).let { it.raw to it.rule }
+
+    suspend fun compileDetailed(utterance: String): Compiled {
+        val dynamic = Prompts.compileDynamic(utterance, memory.summary(), places.names().ifEmpty { "(none)" })
+        var res = llm.generateJson(dynamic) ?: return Compiled(null, null, null)
+        var rule = res.raw?.let { parse(it) }?.let { fixTrigger(utterance, it) }
+        // A cloned (prefix-cached) session that produced garbage: don't trust cloning again.
+        if (rule == null && res.prefixCached) {
+            llm.disablePrefixCache()
+            res = llm.generateJson(dynamic) ?: return Compiled(null, null, null)
+            rule = res.raw?.let { parse(it) }?.let { fixTrigger(utterance, it) }
+        }
+        Log.d("Skynet", "LLM rule: ${res.raw}")
+        return Compiled(res.raw, rule, res)
     }
 
     companion object {
-        /** Extracts the first {...} block — small models sometimes add chatter or ```json fences. */
+        /** Extracts the first complete {...} object — small models sometimes add chatter or ```json fences. */
         fun parse(raw: String): Rule? {
-            val start = raw.indexOf('{')
-            val end = raw.lastIndexOf('}')
-            if (start < 0 || end <= start) return null
-            return runCatching { RuleJson.decodeFromString<Rule>(raw.substring(start, end + 1)) }
+            val json = JsonExtract.bestEffort(raw) ?: return null
+            return runCatching { RuleJson.decodeFromString<Rule>(json) }
                 .onFailure { Log.w("Skynet", "unparseable rule: $raw", it) }
                 .getOrNull()
                 ?.takeIf { it.actions.isNotEmpty() }
+        }
+
+        /**
+         * Guard against the classic small-model mistake: "message Vishwa hi" compiled as
+         * "WHEN Vishwa messages → reply hi". With no conditional word in the command, a message
+         * trigger is wrong — it becomes "send to Vishwa now". (Still read back for confirmation.)
+         */
+        fun fixTrigger(utterance: String, rule: Rule): Rule {
+            val t = rule.trigger as? Trigger.Message ?: return rule
+            if (Prompts.conditionalCue.containsMatchIn(utterance)) return rule
+            val to = t.from ?: return rule
+            val actions = rule.actions.map { a ->
+                if (a is Action.Reply && a.text != null) Action.SendMessage(listOf(to), a.text) else a
+            }
+            if (actions.any { it is Action.Reply }) return rule // instruction-only replies: can't convert safely
+            return rule.copy(description = "", trigger = Trigger.Now, actions = actions, once = true, validFor = null)
         }
     }
 }

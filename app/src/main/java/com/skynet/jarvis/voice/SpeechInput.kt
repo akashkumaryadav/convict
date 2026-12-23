@@ -10,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.core.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -17,12 +18,24 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
- * One-shot command recognition using Android's ON-DEVICE recognizer (no audio leaves the phone).
+ * Command recognition using Android's ON-DEVICE recognizer (no audio leaves the phone).
  * Language comes from [Prefs.speechLang] ("en-IN" or "hi-IN"); on Android 14+ we also allow
  * automatic switching between the two, which helps with Hinglish.
+ *
+ * Latency features:
+ *  - short end-of-speech silence ([SILENCE_MS]) instead of the 1.5 s default;
+ *  - partial results: if a partial hypothesis satisfies `earlyAccept` (e.g. FastParser understands
+ *    it, or it's a clear yes/no) and stays unchanged for `stableMs`, it is committed immediately;
+ *  - [keepWarm]: the recognizer is created once and reused across turns (saves the bind each time).
+ *    Call [release] when done (the voice service does).
  */
-class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
+class SpeechInput(
+    private val ctx: Context,
+    private val prefs: Prefs,
+    private val keepWarm: Boolean = false,
+) {
     private val main = Handler(Looper.getMainLooper())
+    private var warm: SpeechRecognizer? = null // main thread only
 
     /** Human-readable reason the last listen returned nothing (for Debug). */
     @Volatile var lastError: String? = null
@@ -48,12 +61,27 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
             SpeechRecognizer.createSpeechRecognizer(ctx)
         }
 
+    private fun obtain(): SpeechRecognizer =
+        if (keepWarm) warm ?: create().also { warm = it } else create()
+
+    /** Main thread. Destroys the recognizer unless it is the healthy warm one. */
+    private fun recycle(sr: SpeechRecognizer, healthy: Boolean) {
+        if (keepWarm && healthy && sr === warm) return
+        if (sr === warm) warm = null
+        runCatching { sr.destroy() }
+    }
+
+    /** Frees the warm recognizer. */
+    fun release() = main.post { warm?.let { runCatching { it.destroy() } }; warm = null }
+
     private fun intent(lang: String = prefs.speechLang) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, POSSIBLY_COMPLETE_MS)
         if (Build.VERSION.SDK_INT >= 34) {
             val both = arrayListOf("en-IN", "hi-IN")
             putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
@@ -63,34 +91,77 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
         }
     }
 
-    suspend fun listenOnce(): String? = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            lastError = null
-            val sr = create()
-            sr.setRecognitionListener(object : RecognitionListener {
-                private fun finish(text: String?) {
-                    if (cont.isActive) cont.resume(text)
-                    main.post { sr.destroy() }
+    suspend fun listenOnce(): String? = listen(null)
+
+    /**
+     * Listens for one utterance.
+     * @param earlyAccept if a partial hypothesis satisfies this and is unchanged for [stableMs],
+     *   it is returned right away (no waiting for end-of-speech silence / final result).
+     */
+    suspend fun listen(earlyAccept: ((String) -> Boolean)?, stableMs: Long = STABLE_MS): String? =
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { cont ->
+                lastError = null
+                val sr = obtain()
+                var done = false
+                var lastPartial: String? = null
+                var commit: Runnable? = null
+
+                fun finish(text: String?, healthy: Boolean, stop: Boolean) {
+                    if (done) return
+                    done = true
+                    commit?.let(main::removeCallbacks)
+                    if (stop) runCatching { sr.cancel() }
+                    if (cont.isActive) cont.resume(text?.takeIf { it.isNotBlank() })
+                    main.post { recycle(sr, healthy) }
                 }
-                override fun onResults(results: Bundle?) =
-                    finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
-                override fun onError(error: Int) {
-                    lastError = errorName(error)
-                    Log.d("Skynet", "speech error $error ($lastError)")
-                    finish(null)
+
+                sr.setRecognitionListener(object : RecognitionListener {
+                    override fun onResults(results: Bundle?) {
+                        val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        Perf.mark("speech final result")
+                        finish(text ?: lastPartial, healthy = true, stop = false)
+                    }
+                    override fun onError(error: Int) {
+                        lastError = errorName(error)
+                        Log.d("Skynet", "speech error $error ($lastError)")
+                        // A final-result failure after we already heard words: use what we heard.
+                        val fallback = lastPartial?.takeIf {
+                            error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                        }
+                        finish(fallback, healthy = false, stop = false)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        if (text == lastPartial) return
+                        if (lastPartial == null) Perf.mark("first partial", text)
+                        lastPartial = text
+                        commit?.let(main::removeCallbacks)
+                        commit = null
+                        if (earlyAccept != null && runCatching { earlyAccept(text) }.getOrDefault(false)) {
+                            commit = Runnable {
+                                if (lastPartial == text) {
+                                    Perf.mark("speech early commit (stable ${stableMs}ms)", text)
+                                    finish(text, healthy = true, stop = true)
+                                }
+                            }.also { main.postDelayed(it, stableMs) }
+                        }
+                    }
+                    override fun onReadyForSpeech(params: Bundle?) = Perf.mark("mic ready")
+                    override fun onBeginningOfSpeech() = Perf.mark("speech start")
+                    override fun onEndOfSpeech() = Perf.mark("speech end (silence)")
+                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                })
+                runCatching { sr.startListening(intent()) }.onFailure {
+                    lastError = "start failed: ${it.message}"
+                    finish(null, healthy = false, stop = false)
                 }
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-                override fun onEndOfSpeech() = Unit
-                override fun onPartialResults(partialResults: Bundle?) = Unit
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            })
-            sr.startListening(intent())
-            cont.invokeOnCancellation { main.post { sr.destroy() } }
+                cont.invokeOnCancellation { main.post { finish(null, healthy = false, stop = true) } }
+            }
         }
-    }
 
     /** Asks the system to download offline speech packs for English (India) and Hindi. */
     fun downloadLanguagePacks() {
@@ -103,5 +174,13 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
                 main.postDelayed({ sr.destroy() }, 5_000)
             }
         }
+    }
+
+    companion object {
+        /** End-of-speech silence. 1500 ms felt sluggish; 700 ms still tolerates a short pause. */
+        const val SILENCE_MS = 700L
+        const val POSSIBLY_COMPLETE_MS = 500L
+        /** How long a FastParser-understood partial must stay unchanged before acting on it. */
+        const val STABLE_MS = 450L
     }
 }

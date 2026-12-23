@@ -2,6 +2,7 @@ package com.skynet.jarvis.brain
 
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
+import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
@@ -20,6 +21,8 @@ data class Analysis(
     val description: String?,
     val needsConfirmation: Boolean,
     val millis: Long,
+    /** Where the time went, e.g. "fast 1ms" or "LLM GPU load-wait 0ms, prefill≈310ms, decode 640ms". */
+    val perf: String? = null,
 )
 
 /**
@@ -34,18 +37,29 @@ class CommandRouter(
         val start = System.currentTimeMillis()
         val lang = Lang.detect(utterance)
         val fast = FastParser.parse(utterance)
+        val fastMs = System.currentTimeMillis() - start
         var raw: String? = null
+        var perf = "fast ${fastMs}ms"
         val (rule, source) = when {
             fast != null -> fast to "fast path"
             !compiler.available -> null to "LLM not installed"
-            else -> compiler.compileRaw(utterance).let { (r, parsed) -> raw = r; parsed to if (parsed != null) "on-device LLM" else "not understood" }
+            else -> {
+                Perf.mark("fast path miss → LLM", "${fastMs}ms")
+                val c = compiler.compileDetailed(utterance)
+                raw = c.raw
+                c.stats?.let { perf += "; LLM ${it.summary()}" }
+                c.rule to if (c.rule != null) "on-device LLM" else "not understood"
+            }
         }
         return Analysis(
             utterance, lang, source, rule,
             rule?.let { RuleJson.encodeToString(Rule.serializer(), it) },
             raw, rule?.let(Describe::rule), rule?.let(::needsConfirmation) ?: false,
-            System.currentTimeMillis() - start,
-        ).also { DebugLog.log("BRAIN", "\"$utterance\" → ${it.source}${it.description?.let { d -> ": $d" } ?: ""} (${it.millis} ms)") }
+            System.currentTimeMillis() - start, perf,
+        ).also {
+            DebugLog.log("BRAIN", "\"$utterance\" → ${it.source}${it.description?.let { d -> ": $d" } ?: ""} (${it.millis} ms)")
+            Perf.mark("understood (${it.source})", perf)
+        }
     }
 
     /**
@@ -53,6 +67,12 @@ class CommandRouter(
      * @return what to say back.
      */
     suspend fun handle(utterance: String, ask: suspend (String) -> String?): String {
+        val ownTurn = !Perf.active          // typed commands: trace them as their own turn
+        if (ownTurn) Perf.begin("typed")
+        return try { handleInner(utterance, ask) } finally { if (ownTurn) Perf.end() }
+    }
+
+    private suspend fun handleInner(utterance: String, ask: suspend (String) -> String?): String {
         val a = analyze(utterance)
         val lang = a.lang
         val rule = a.rule ?: return when (a.source) {
@@ -72,6 +92,7 @@ class CommandRouter(
     /** Runs/saves an already-understood rule (Debug → Execute skips the spoken confirmation). */
     suspend fun execute(rule: Rule, lang: String): String {
         val feedback = engine.add(rule, lang)
+        Perf.mark("action dispatched")
         return feedback ?: if (rule.trigger is Trigger.Now) {
             Lang.t(lang, "Done.", "हो गया।")
         } else {
