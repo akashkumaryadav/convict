@@ -53,10 +53,12 @@ object GestureMap {
         if (next == state.value) return
         state.value = next
         sp?.edit()?.putString(KEY, next.toJson())?.apply()
-        DebugLog.log("GESTURE", "map saved: ${next.global.size} global, ${next.apps.size} app override set(s)")
+        DebugLog.log("GESTURE", "map saved: ${next.global.size} global, ${next.appScopes.size} app override set(s), ${next.customGlobal.size} recorded")
     }
 
     fun set(ctx: Context, pkg: String?, kind: GestureKind, target: GestureTarget?) = update(ctx) { it.with(pkg, kind, target) }
+    fun setCustom(ctx: Context, pkg: String?, id: String, target: GestureTarget?) = update(ctx) { it.withCustom(pkg, id, target) }
+    fun resolveCustom(id: String, pkg: String?): Resolved = state.value.resolveCustom(id, pkg)
     fun resetScope(ctx: Context, pkg: String?) = update(ctx) { it.resetScope(pkg) }
     fun resetAll(ctx: Context) = update(ctx) { GestureMapping() }
 }

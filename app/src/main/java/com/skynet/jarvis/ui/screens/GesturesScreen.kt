@@ -4,22 +4,44 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
+import android.view.Gravity
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import androidx.camera.view.PreviewView
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.gestures.Consistency
+import com.skynet.jarvis.gestures.CustomGesture
+import com.skynet.jarvis.gestures.CustomGestureStore
+import com.skynet.jarvis.gestures.CustomKind
+import com.skynet.jarvis.gestures.CustomMath
 import com.skynet.jarvis.gestures.GestureActions
 import com.skynet.jarvis.gestures.GestureCommands
+import com.skynet.jarvis.gestures.GestureConfig
 import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureMap
 import com.skynet.jarvis.gestures.GestureMapping
+import com.skynet.jarvis.gestures.GesturePlan
+import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.gestures.GestureTarget
+import com.skynet.jarvis.gestures.HandTracker
 import com.skynet.jarvis.gestures.MapScope
+import com.skynet.jarvis.gestures.P
+import com.skynet.jarvis.gestures.Pose
+import com.skynet.jarvis.gestures.Poses
+import com.skynet.jarvis.gestures.Resolved
+import com.skynet.jarvis.gestures.Stroke
+import com.skynet.jarvis.gestures.StrokeTracker
 import com.skynet.jarvis.gestures.TargetType
 import com.skynet.jarvis.ui.MainActivity
+import com.skynet.jarvis.ui.debug.LandmarkOverlay
 import com.skynet.jarvis.ui.neo.Neo
 import com.skynet.jarvis.ui.neo.NeoPopButton
 import com.skynet.jarvis.ui.neo.NeoPopButton.Style
@@ -28,18 +50,25 @@ import com.skynet.jarvis.ui.neo.chips
 import com.skynet.jarvis.ui.neo.column
 import com.skynet.jarvis.ui.neo.h1
 import com.skynet.jarvis.ui.neo.label
+import com.skynet.jarvis.ui.neo.mono
 import com.skynet.jarvis.ui.neo.muted
 import com.skynet.jarvis.ui.neo.pop
+import com.skynet.jarvis.ui.neo.spacer
 import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
 
 /**
  * Gesture map editor: what each gesture does globally and per app (app beats global beats default).
  * Targets are built-ins or any command phrase, run through the normal command pipeline.
+ * Also records your own gestures (hand poses and drawn motions) — see [CustomGesture].
  */
 class GesturesScreen(
     host: MainActivity,
@@ -53,8 +82,18 @@ class GesturesScreen(
     private val labels = HashMap<String, String>()
     private var autoOpened = false
 
+    // Recorder state (camera is only open while recording).
+    private var tracker: HandTracker? = null
+    private var recJob: Job? = null
+    private var restartService = false
+    @Volatile private var sink: ((List<P>?, Long) -> Unit)? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun onHide() = stopRecorder()
+
     override fun build(root: LinearLayout): Unit = with(root) {
         GestureMap.load(host)
+        CustomGestureStore.load(host)
         label("Gestures")
         h1("Gesture map")
         muted("Pick what each hand gesture does — everywhere, or only inside one app. " +
@@ -76,6 +115,7 @@ class GesturesScreen(
         val map = GestureMap.current
         body.scopeCard(map)
         body.sensitivityCard()
+        body.customSection()
         GestureKind.entries.forEach { body.gestureCard(it, map) }
         body.card(accentTop = Neo.CRIT) {
             label("Reset")
@@ -96,7 +136,7 @@ class GesturesScreen(
     // ───────────────────────── scope ─────────────────────────
     private fun LinearLayout.scopeCard(map: GestureMapping) = card(accentTop = Neo.ACCENT) {
         label("Scope")
-        val pkgs = (map.apps.keys + listOfNotNull(scopePkg)).distinct().sortedBy { appLabel(it).lowercase() }
+        val pkgs = (map.appScopes + listOfNotNull(scopePkg)).distinct().sortedBy { appLabel(it).lowercase() }
         val options = listOf("Global") + pkgs.map(::appLabel) + "+ App…"
         val selected = scopePkg?.let { pkgs.indexOf(it) + 1 } ?: 0
         chips(options, selected) { i ->
@@ -149,31 +189,59 @@ class GesturesScreen(
         card(accentTop = if (kind == preselect) Neo.ACCENT else null) {
             text("${kind.emoji}  ${kind.label}", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
             muted(kind.how + if (kind.needsArm) " · after arming (hold open palm)" else "", 10)
-            val pkg = scopePkg
-            val r = map.resolve(kind, pkg)
-            val origin = when (r.scope) {
-                MapScope.APP -> "set for this app"
-                MapScope.GLOBAL -> if (pkg == null) "set globally" else "from Global"
-                MapScope.DEFAULT -> "default"
-            }
-            status(if (r.target.type == TargetType.NONE) null else true, "${r.target.label}  ·  $origin", 4)
-            if (r.target.type == TargetType.COMMAND) {
-                val note = muted("", 4)
-                val text = r.target.command.orEmpty()
-                GestureCommands.cached(text)?.let { note.text = describeAnalysis(it) } ?: scope.launch {
-                    note.text = "Checking…"
-                    note.text = describeAnalysis(GestureCommands.prepare(text))
-                }
-            }
-            val explicit = map.at(pkg, kind) != null
-            buttons(
-                "Change" to { pickTarget(kind) },
-                "Test" to { test(kind) },
-                if (explicit) (if (pkg == null) "Default" else "Use global") to {
-                    GestureMap.set(host, pkg, kind, null); render()
-                } else null,
-            )
+            mappingBlock(slot(kind))
         }
+
+    /** What a slot does in the scope being edited + Change / Test / reset buttons. */
+    private fun LinearLayout.mappingBlock(slot: Slot) {
+        val pkg = scopePkg
+        val r = slot.resolve(pkg)
+        val origin = when (r.scope) {
+            MapScope.APP -> "set for this app"
+            MapScope.GLOBAL -> if (pkg == null) "set globally" else "from Global"
+            MapScope.DEFAULT -> if (slot.custom) "not mapped yet" else "default"
+        }
+        status(if (r.target.type == TargetType.NONE) null else true, "${r.target.label}  ·  $origin", 4)
+        if (r.target.type == TargetType.COMMAND) {
+            val note = muted("", 4)
+            val text = r.target.command.orEmpty()
+            GestureCommands.cached(text)?.let { note.text = describeAnalysis(it) } ?: scope.launch {
+                note.text = "Checking…"
+                note.text = describeAnalysis(GestureCommands.prepare(text))
+            }
+        }
+        val explicit = slot.at(pkg) != null
+        buttons(
+            "Change" to { pickTarget(slot) },
+            "Test" to { test(slot) },
+            if (explicit) (if (pkg == null) (if (slot.custom) "Clear" else "Default") else "Use global") to {
+                slot.set(pkg, null); render()
+            } else null,
+        )
+    }
+
+    /** A mappable gesture — built-in or recorded — so both share one editor. */
+    private class Slot(
+        val title: String,
+        val rotary: Boolean,
+        val custom: Boolean,
+        val at: (String?) -> GestureTarget?,
+        val resolve: (String?) -> Resolved,
+        val set: (String?, GestureTarget?) -> Unit,
+        val plan: (String) -> GesturePlan,
+    )
+
+    private fun slot(kind: GestureKind) = Slot(
+        "${kind.emoji} ${kind.label}", kind == GestureKind.KNOB_CW || kind == GestureKind.KNOB_CCW, false,
+        { GestureMap.current.at(it, kind) }, { GestureMap.current.resolve(kind, it) },
+        { p, t -> GestureMap.set(host, p, kind, t) }, { actions.plan(kind, it) },
+    )
+
+    private fun slot(c: CustomGesture) = Slot(
+        "✦ ${c.name}", false, true,
+        { GestureMap.current.atCustom(it, c.id) }, { GestureMap.current.resolveCustom(c.id, it) },
+        { p, t -> GestureMap.setCustom(host, p, c.id, t) }, { actions.planCustom(c.id, it) },
+    )
 
     private fun describeAnalysis(a: com.skynet.jarvis.brain.Analysis): String = when {
         a.rule == null -> "Not understood (${a.source}) — try rephrasing, e.g. “open YouTube”."
@@ -194,23 +262,24 @@ class GesturesScreen(
     }
 
     // ───────────────────────── pickers ─────────────────────────
-    private fun pickTarget(kind: GestureKind) {
-        val knob = kind == GestureKind.KNOB_CW || kind == GestureKind.KNOB_CCW
+    private fun pickTarget(kind: GestureKind) = pickTarget(slot(kind))
+
+    private fun pickTarget(slot: Slot) {
         // Knob steps repeat quickly, so list the targets that make sense per step first.
-        val types = TargetType.entries.sortedBy { if (knob && !it.rotary) 1 else 0 }
+        val types = TargetType.entries.sortedBy { if (slot.rotary && !it.rotary) 1 else 0 }
         val where = scopePkg?.let { appLabel(it) } ?: "everywhere"
         AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("${kind.emoji} ${kind.label} — $where")
+            .setTitle("${slot.title} — $where")
             .setItems(types.map { it.label }.toTypedArray()) { _, i ->
                 val t = types[i]
-                if (t == TargetType.COMMAND) askCommand(kind) else save(kind, GestureTarget.of(t))
+                if (t == TargetType.COMMAND) askCommand(slot) else save(slot, GestureTarget.of(t))
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun askCommand(kind: GestureKind) {
-        val current = GestureMap.current.at(scopePkg, kind)?.command.orEmpty()
+    private fun askCommand(slot: Slot) {
+        val current = slot.at(scopePkg)?.command.orEmpty()
         val input = EditText(host).apply {
             hint = "e.g. open YouTube · torch on · call papa"
             setText(current)
@@ -219,34 +288,343 @@ class GesturesScreen(
             val p = Neo.dp(host, 20); setPadding(p, p, p, p)
         }
         AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("${kind.emoji} ${kind.label} runs…")
+            .setTitle("${slot.title} runs…")
             .setMessage("Any command you could say to Skynet. Messages, calls and payments always ask first.")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val text = input.text.toString().trim()
-                if (text.isNotEmpty()) save(kind, GestureTarget.command(text))
+                if (text.isNotEmpty()) save(slot, GestureTarget.command(text))
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun save(kind: GestureKind, target: GestureTarget) {
-        GestureMap.set(host, scopePkg, kind, target)
+    private fun save(slot: Slot, target: GestureTarget) {
+        slot.set(scopePkg, target)
         render()
     }
 
     /** Runs the mapping that would fire. Screen actions wait 3 s so you can switch to the target app. */
-    private fun test(kind: GestureKind) {
-        val target = GestureMap.resolve(kind, scopePkg).target
+    private fun test(slot: Slot) {
+        val target = slot.resolve(scopePkg).target
         val delayMs = if (target.type.screen) 3_000L else 0L
         if (delayMs > 0) host.toast("Running “${target.label}” in 3 s — switch to ${scopePkg?.let(::appLabel) ?: "the app"} now")
         g.scope.launch(Dispatchers.Main) {
             delay(delayMs)
             // After the delay, act on the real app in front; instant tests use the scope being edited.
             val pkg = if (delayMs > 0) actions.foregroundApp() else scopePkg ?: actions.foregroundApp()
-            val plan = actions.plan(kind, pkg)
-            DebugLog.log("GESTURE", "[test] ${kind.label} in $pkg → ${plan.description}")
+            val plan = slot.plan(pkg)
+            DebugLog.log("GESTURE", "[test] ${slot.title} in $pkg → ${plan.description}")
             plan.run()
         }
+    }
+
+    // ───────────────────────── your gestures ─────────────────────────
+    private fun LinearLayout.customSection() {
+        val list = CustomGestureStore.current
+        card(accentTop = Neo.ACCENT) {
+            label("Your gestures")
+            muted("Record your own: a still hand pose (e.g. 🤘), or a shape you draw in the air with your index " +
+                "finger after arming (circle, Z, ✓). Then pick what it does, like any other gesture. " +
+                "Templates stay on this phone.", 10)
+            pop("Record new gesture", Style.PRIMARY, compact = true, bottomDp = 0) { newGestureDialog() }
+        }
+        list.forEach { customCard(it) }
+    }
+
+    private fun LinearLayout.customCard(c: CustomGesture) = card {
+        text("✦  ${c.name}", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
+        muted(when (c.kind) {
+            CustomKind.POSE -> "Hand pose · hold still briefly · " + if (c.needsArm) "after arming (hold open palm)" else "works any time"
+            CustomKind.MOTION -> "Motion · draw it with your index fingertip after arming"
+        }, 6)
+        status(
+            when (c.consistency) { Consistency.GOOD -> true; Consistency.OK -> null; Consistency.POOR -> false },
+            "${c.consistency.label.substringBefore(" —")} · spread ${"%.2f".format(c.spread)} · match under ${"%.2f".format(c.threshold)}", 8,
+        )
+        mappingBlock(slot(c))
+        spacer(14)
+        label("Sensitivity", bottomDp = 4)
+        chips(listOf("Strict", "Normal", "Relaxed"), c.sensitivity) { i ->
+            CustomGestureStore.edit(host, c.id) { it.copy(sensitivity = i) }; render()
+        }
+        if (c.kind == CustomKind.POSE) {
+            chips(listOf("After arming", "Any time"), if (c.needsArm) 0 else 1) { i ->
+                CustomGestureStore.edit(host, c.id) { it.copy(needsArm = i == 0) }; render()
+            }
+        }
+        buttons(
+            "Re-record" to { record(c.name, c.kind, c) },
+            "Rename" to { rename(c) },
+            "Delete" to {
+                host.confirm("Delete “${c.name}”?", "Removes the recording and its mappings.", "Delete") {
+                    CustomGestureStore.delete(host, c.id); render()
+                }
+            },
+        )
+    }
+
+    private fun nameInput(current: String) = EditText(host).apply {
+        hint = "e.g. Rock on · Circle · Check mark"
+        setText(current)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setTextColor(Neo.TEXT); setHintTextColor(Neo.FAINT)
+        val p = Neo.dp(host, 20); setPadding(p, p, p, p)
+    }
+
+    private fun newGestureDialog() {
+        val input = nameInput("")
+        fun name() = input.text.toString().trim().ifEmpty { "Gesture ${CustomGestureStore.current.size + 1}" }.take(40)
+        AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Record a new gesture")
+            .setMessage("Name it, then choose what kind:\n\n" +
+                "• Hand pose — a still hand shape. You'll hold it 3 times.\n" +
+                "• Motion — a shape drawn in the air with your index finger. You'll draw it 3 times.")
+            .setView(input)
+            .setPositiveButton("Hand pose") { _, _ -> record(name(), CustomKind.POSE, null) }
+            .setNeutralButton("Motion") { _, _ -> record(name(), CustomKind.MOTION, null) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun rename(c: CustomGesture) {
+        val input = nameInput(c.name)
+        AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Rename gesture")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val n = input.text.toString().trim().take(40)
+                if (n.isNotEmpty()) { CustomGestureStore.edit(host, c.id) { it.copy(name = n) }; render() }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ───────────────────────── recorder ─────────────────────────
+    private fun stopRecorder() {
+        recJob?.cancel(); recJob = null
+        sink = null
+        tracker?.close(); tracker = null
+        if (restartService) {
+            restartService = false
+            runCatching { host.startForegroundService(Intent(host, GestureService::class.java)) }
+        }
+    }
+
+    /** One captured take: a normalized template (+ facts used for warnings). */
+    private class Take(val template: FloatArray, val angle: Float = 0f, val builtIn: Pose = Pose.OTHER, val straightness: Float = 0f)
+
+    /**
+     * Camera + skeleton → 3-2-1 → capture, three times. Poses: ~0.8 s of frames averaged per take.
+     * Motions: the first finished fingertip stroke (same segmentation as recognition).
+     */
+    private fun record(name: String, kind: CustomKind, existing: CustomGesture?) {
+        host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
+            stopRecorder()
+            val cfg = GestureConfig.forSensitivity(g.prefs.gestureSensitivity, g.prefs.gestureMirrored)
+            body.removeAllViews()
+            body.card(accentTop = Neo.ACCENT) {
+                label(if (existing != null) "Re-recording" else "Recording")
+                text("✦  $name", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
+                muted(when (kind) {
+                    CustomKind.POSE -> "Show the pose to the front camera, about an arm's length away. When the count " +
+                        "reaches HOLD, keep it still for a moment. Three takes — change your hand's position a little between them."
+                    CustomKind.MOTION -> "When you see GO, draw the shape with your index fingertip at a natural speed, " +
+                        "then hold still. Three takes — draw it the way you'll really do it."
+                }, 0)
+            }
+            val frame = FrameLayout(host).apply { setBackgroundColor(Neo.SURFACE) }
+            val preview = PreviewView(host).apply {
+                scaleType = PreviewView.ScaleType.FIT_CENTER
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE // so the overlay draws on top
+            }
+            val overlay = LandmarkOverlay(host)
+            val big = android.widget.TextView(host).apply {
+                textSize = 64f; typeface = Neo.heading; setTextColor(Neo.ACCENT); gravity = Gravity.CENTER
+                setShadowLayer(12f, 0f, 0f, Neo.BG)
+            }
+            frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+            frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+            frame.addView(big, FrameLayout.LayoutParams(-1, -1))
+            body.addView(frame, LinearLayout.LayoutParams(-1, Neo.dp(host, 380)).apply { bottomMargin = Neo.dp(host, 12) })
+            val status = body.status(null, "Opening camera…", 6)
+            val takesView = body.mono("", 12)
+            body.pop("Cancel", Style.SECONDARY, compact = true) { stopRecorder(); render() }
+            scrollToBody()
+            fun say(ok: Boolean?, t: String) {
+                val (glyph, c) = when (ok) { true -> "●" to Neo.GOOD; false -> "○" to Neo.CRIT; null -> "◐" to Neo.WARN }
+                status.text = android.text.SpannableString("$glyph  $t").apply {
+                    setSpan(android.text.style.ForegroundColorSpan(c), 0, glyph.length, 0)
+                }
+            }
+
+            /** Camera off (battery) and offer another go. */
+            fun giveUp(msg: String) {
+                say(false, msg)
+                big.text = ""
+                recJob = null
+                stopRecorder()
+                body.pop("Try again", Style.PRIMARY, compact = true) { record(name, kind, existing) }
+            }
+
+            val wasRunning = GestureService.running
+            if (wasRunning) {
+                host.stopService(Intent(host, GestureService::class.java)) // free the camera
+                restartService = true
+            }
+            recJob = scope.launch {
+                if (wasRunning) { say(null, "Pausing background gesture mode…"); delay(800) }
+                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false, feature = "Gesture recorder") { hand, ts ->
+                    val pose = if (hand != null) Poses.classify(hand, cfg) else Pose.OTHER
+                    main.post { overlay.update(hand, pose, false) }
+                    sink?.invoke(hand, ts)
+                }
+                if (!t.start()) { giveUp("Hand model missing from the app (assets/hand_landmarker.task)."); return@launch }
+                tracker = t
+                var waited = 0
+                while (t.frames == 0L && waited < 5_000) { delay(100); waited += 100 }
+                if (t.frames == 0L) {
+                    giveUp("No frames from the camera. Check Quick settings → Camera access and close other camera apps.")
+                    return@launch
+                }
+
+                val takes = mutableListOf<Take>()
+                var misses = 0
+                while (takes.size < 3) {
+                    if (misses >= 5) { giveUp("Couldn't capture a clean take. Try better light, with your whole hand in view."); return@launch }
+                    say(null, "Take ${takes.size + 1} of 3 — get ready")
+                    for (c in 3 downTo 1) { big.text = "$c"; delay(900) }
+                    val take = when (kind) {
+                        CustomKind.POSE -> { big.text = "HOLD"; say(null, "Hold it still…"); capturePose(cfg) }
+                        CustomKind.MOTION -> { big.text = "GO"; say(null, "Draw it now, then hold still…"); captureMotion() }
+                    }
+                    if (take == null) {
+                        misses++
+                        big.text = ""
+                        say(false, if (kind == CustomKind.POSE) "Couldn't see your hand clearly — let's do that take again."
+                            else "Didn't catch a drawn shape (too small, too quick or too long) — again.")
+                        delay(1_500)
+                        continue
+                    }
+                    takes += take
+                    big.text = "✓"
+                    takesView.text = takes.indices.joinToString("\n") { i ->
+                        "Take ${i + 1} ✓" + if (kind == CustomKind.POSE) "  (built-in reading: ${takes[i].builtIn.name})" else ""
+                    }
+                    delay(700)
+                }
+                big.text = ""
+                recJob = null // (don't cancel ourselves)
+                stopRecorder() // camera off (and background gesture mode back on) before review
+                review(name, kind, existing, takes)
+            }
+        }
+    }
+
+    private suspend fun capturePose(cfg: GestureConfig): Take? {
+        val frames = Collections.synchronizedList(mutableListOf<List<P>>())
+        sink = { h, _ -> if (h != null && h.size >= 21) frames += h }
+        delay(800)
+        sink = null
+        val snap = synchronized(frames) { frames.toList() }
+        if (snap.size < 5) return null
+        val norm = snap.mapNotNull { CustomMath.normalizePose(it) }
+        if (norm.size < 5) return null
+        // The built-in classifier's majority reading of this take (for the "already a built-in" warning).
+        val builtIn = snap.map { Poses.classify(it, cfg) }.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
+        return Take(CustomMath.average(norm), CustomMath.circularMean(snap.map(CustomMath::poseAngle)), builtIn)
+    }
+
+    private suspend fun captureMotion(): Take? {
+        val done = CompletableDeferred<Stroke>()
+        val st = StrokeTracker()
+        sink = { h, ts -> st.feed(ts, h?.getOrNull(8))?.let { s -> if (s.drawable) done.complete(s) } }
+        val s = withTimeoutOrNull(6_000) { done.await() }
+        sink = null
+        val n = s?.let { CustomMath.normalizeStroke(it.points) } ?: return null
+        return Take(n, straightness = s.straightness)
+    }
+
+    /** After 3 takes: consistency, conflicts with built-ins / your other gestures, then Save. */
+    private fun review(name: String, kind: CustomKind, existing: CustomGesture?, takes: List<Take>) {
+        val templates = takes.map { it.template }
+        val spread = CustomMath.spread(kind, templates)
+        val draft = CustomGesture(
+            id = existing?.id ?: CustomGestureStore.newId(),
+            name = name, kind = kind, takes = templates,
+            angles = if (kind == CustomKind.POSE) takes.map { it.angle } else emptyList(),
+            spread = spread,
+            sensitivity = existing?.sensitivity ?: 1,
+            needsArm = existing?.needsArm ?: true,
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+        )
+        var blocked: String? = null
+        val warnings = mutableListOf<String>()
+        if (kind == CustomKind.POSE) {
+            val counts = takes.map { it.builtIn }.filter { it != Pose.OTHER }.groupingBy { it }.eachCount()
+            val (top, n) = counts.maxByOrNull { it.value }?.toPair() ?: (Pose.OTHER to 0)
+            when {
+                top == Pose.CLAW && n >= 2 -> warnings += "Looks like the claw used for the volume knob — it will only work while NOT armed."
+                n >= 2 -> blocked = "Skynet already reads this as the built-in ${builtInName(top)}, which always wins — " +
+                    "this recording would never fire. Record a different shape."
+                n == 1 -> warnings += "One take looked like the built-in ${builtInName(top)}. If they get confused, record a more distinct shape."
+            }
+        } else {
+            if (takes.map { it.straightness }.average() > 0.85) warnings +=
+                "This is almost a straight line, like a swipe. While armed it will take over the built-in swipe in that direction."
+        }
+        CustomGestureStore.library.closestTo(kind, templates, draft.angles, existing?.id)?.let { (other, d) ->
+            if (d < maxOf(draft.threshold, other.threshold) * 1.2f) warnings +=
+                "Very close to your “${other.name}” (difference ${"%.2f".format(d)}) — they may be confused."
+        }
+        // How far each take is from the others (spot the odd one out).
+        val perTake = templates.indices.map { i ->
+            templates.indices.filter { it != i }.maxOf { j ->
+                if (kind == CustomKind.POSE) CustomMath.poseDistance(templates[i], templates[j]) else CustomMath.dtw(templates[i], templates[j])
+            }
+        }
+
+        body.removeAllViews()
+        body.card(accentTop = if (blocked != null) Neo.CRIT else Neo.ACCENT) {
+            label("Review")
+            text("✦  $name", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 6)
+            status(
+                when (draft.consistency) { Consistency.GOOD -> true; Consistency.OK -> null; Consistency.POOR -> false },
+                draft.consistency.label, 4,
+            )
+            mono(perTake.mapIndexed { i, d -> "take ${i + 1}  ${"%.3f".format(d)}" }.joinToString("   ") +
+                "\nspread ${"%.3f".format(spread)} → matches under ${"%.3f".format(draft.threshold)}", 8)
+            blocked?.let { status(false, it, 6) }
+            warnings.forEach { status(null, it, 6) }
+            if (blocked == null) {
+                buttons(
+                    "Save" to {
+                        CustomGestureStore.save(host, draft)
+                        host.toast("Saved “$name”. Now pick what it does.")
+                        render()
+                        if (existing == null) body.post { pickTarget(slot(draft)) }
+                    },
+                    "Re-record" to { record(name, kind, existing) },
+                    "Cancel" to { render() },
+                )
+            } else {
+                buttons("Re-record" to { record(name, kind, existing) }, "Cancel" to { render() })
+            }
+        }
+        scrollToBody()
+    }
+
+    /** Bring the recorder / review panel into view (the screen scrolls as one column). */
+    private fun scrollToBody() = body.post {
+        var v: android.view.View? = body
+        var y = 0
+        while (v != null && v !is android.widget.ScrollView) { y += v.top; v = v.parent as? android.view.View }
+        (v as? android.widget.ScrollView)?.smoothScrollTo(0, y)
+    }
+
+    private fun builtInName(p: Pose): String = when (p) {
+        Pose.OPEN -> "open palm (used for arming)"
+        Pose.FIST -> "fist (exit)"
+        else -> GestureKind.forPose(p)?.let { "${it.emoji} ${it.label}" } ?: p.name.lowercase()
     }
 }

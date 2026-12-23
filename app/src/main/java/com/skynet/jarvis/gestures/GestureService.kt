@@ -44,8 +44,12 @@ class GestureService : LifecycleService() {
         running = true
         val prefs = JarvisApp.graph.prefs
         GestureMap.load(this) // into memory now, so no gesture ever touches disk
+        CustomGestureStore.load(this)
         val actions = GestureActions(this) { engine.disarm() }
-        engine = GestureEngine(GestureConfig.forSensitivity(prefs.gestureSensitivity, prefs.gestureMirrored)) { g ->
+        engine = GestureEngine(
+            GestureConfig.forSensitivity(prefs.gestureSensitivity, prefs.gestureMirrored),
+            customs = { CustomGestureStore.library },
+        ) { g ->
             val pkg = actions.foregroundApp() // capture the app in front at recognition time
             main.post { actions.perform(g, pkg) }
         }

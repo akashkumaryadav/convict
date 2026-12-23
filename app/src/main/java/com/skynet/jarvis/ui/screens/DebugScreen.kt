@@ -18,6 +18,7 @@ import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Event
 import com.skynet.jarvis.finance.TransactionParser
+import com.skynet.jarvis.gestures.CustomGestureStore
 import com.skynet.jarvis.gestures.Gesture
 import com.skynet.jarvis.gestures.GestureActions
 import com.skynet.jarvis.gestures.GestureConfig
@@ -25,6 +26,7 @@ import com.skynet.jarvis.gestures.GestureDiag
 import com.skynet.jarvis.gestures.GestureEngine
 import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.MapScope
+import com.skynet.jarvis.gestures.displayName
 import com.skynet.jarvis.gestures.kind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.gestures.HandTracker
@@ -90,6 +92,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         val actions = GestureActions(host) { engineRef?.disarm() }
         val cfg = GestureConfig.forSensitivity(g.prefs.gestureSensitivity, g.prefs.gestureMirrored)
         var lastKind: GestureKind? = null
+        CustomGestureStore.load(host)
 
         val frame = FrameLayout(context).apply { setBackgroundColor(Neo.SURFACE) }
         val preview = PreviewView(context).apply {
@@ -105,7 +108,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         val lastGesture = text("", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
         val lastDetail = muted("", 6)
         val assignBtn = pop("Assign this gesture…", Style.SECONDARY, compact = true) {
-            lastKind?.let { host.openGestures(it) }
+            host.openGestures(lastKind) // recorded gestures: opens the map (they're listed under "Your gestures")
         }.apply { visibility = android.view.View.GONE }
         pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
         val history = mutableListOf<String>()
@@ -135,6 +138,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                 val engine = GestureEngine(
                     cfg,
                     onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions, cfg) } },
+                    customs = { CustomGestureStore.library },
                 ) { gesture ->
                     main.post {
                         val pkg = actions.foregroundApp()
@@ -143,6 +147,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                         val from = plan.scope?.let { " · mapping: ${scopeName(it)}" } ?: ""
                         lastDetail.text = "in $pkg$from · " + if (dryRun) "dry run, not performed" else "performed"
                         gesture.kind?.let { lastKind = it; assignBtn.label = "Assign ${it.label}…"; assignBtn.visibility = android.view.View.VISIBLE }
+                        if (gesture is Gesture.Custom) { lastKind = null; assignBtn.label = "Assign “${gesture.name}”…"; assignBtn.visibility = android.view.View.VISIBLE }
                         if (!dryRun) plan.run()
                         DebugLog.log("GESTURE", "[debug${if (dryRun) " dry" else ""}] ${name(gesture)} → ${plan.description}")
                         val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -173,13 +178,14 @@ class DebugScreen(host: MainActivity) : Screen(host) {
             muted("✋ Hold a still open palm ~${cfg.armHoldMs} ms → ARMED (skeleton turns lime)\n" +
                 "Then: swipe ←→↑↓ · claw + twist (knob, ${cfg.knobStepDeg.toInt()}° per step) · 🤏 pinch tap · ☝ point · ✌ V sign\n" +
                 "Any time: 👍 / 👎 hold ${cfg.thumbsHoldMs} ms · ✊ hold ${cfg.exitHoldMs} ms\n" +
+                "Your recorded gestures: poses hold ${cfg.customHoldMs} ms · motions are drawn with the index fingertip after arming\n" +
                 "What each one does depends on the gesture map (and the app in front).", 0)
         }
         label("Recent gestures")
         removeView(historyView); add(historyView, 0)
     }
 
-    private fun name(g: Gesture) = g.kind?.let { "${it.emoji} ${it.label}" } ?: "Armed"
+    private fun name(g: Gesture) = g.displayName
 
     private fun scopeName(s: MapScope) = when (s) {
         MapScope.APP -> "this app"
@@ -197,12 +203,30 @@ class DebugScreen(host: MainActivity) : Screen(host) {
             appendLine("roll      ${"%.0f".format(d.rollDeg)}°   knob accum ${"%+.0f".format(d.knobAccumDeg)}° / ${cfg.knobStepDeg.toInt()}°")
             appendLine("swipe     dx ${"%+.2f".format(d.swipeDx)} (±${cfg.swipeMinDx})  dy ${"%+.2f".format(d.swipeDy)} (±${cfg.swipeMinDy})")
             appendLine("armed     ${if (d.armedMsLeft > 0) "${d.armedMsLeft} ms left" else "no"}")
+            val lib = CustomGestureStore.library
+            if (lib.hasPoses) {
+                val m = d.customPose
+                appendLine(if (m == null) "custom    —" else
+                    "custom    ${m.gesture.name}  d ${"%.3f".format(m.distance)} / ${"%.3f".format(m.threshold)}  " +
+                        (if (m.matches) "MATCH" else "no") +
+                        (d.customBlocked?.let { " ($it)" } ?: if (m.matches) " held ${d.customHeldMs} ms" else ""))
+            }
+            if (lib.hasMotions) {
+                val m = d.customMotion
+                appendLine("motion    ${if (d.strokeActive) "drawing…" else "idle"}" + (m?.let {
+                    "  · last: ${it.gesture.name} d ${"%.3f".format(it.distance)} / ${"%.3f".format(it.threshold)} ${if (it.matches) "MATCH" else "no"}"
+                } ?: ""))
+            }
             val pkg = actions.foregroundApp()
             appendLine("app       $pkg")
             appendLine("a11y      ${com.skynet.jarvis.actions.A11y.state(host).name.lowercase().replace('_', ' ')}")
             // Dry run of the mapping for the pose being held (in the app in front).
             val k = GestureKind.forPose(d.pose)
-            if (d.handVisible && k != null) {
+            val cm = d.customPose?.takeIf { it.matches && d.customBlocked == null }
+            if (d.handVisible && cm != null) {
+                val p = actions.planCustom(cm.gesture.id, pkg)
+                append("would run ${cm.gesture.name} → ${p.description} (${p.scope?.let(::scopeName) ?: "?"})")
+            } else if (d.handVisible && k != null) {
                 val p = actions.plan(k, pkg)
                 append("would run ${k.label} → ${p.description} (${p.scope?.let(::scopeName) ?: "?"})")
             } else {
