@@ -70,6 +70,54 @@ class Prefs(context: Context) {
         get() = sp.getString("llm_name", "")!!
         set(v) = sp.edit().putString("llm_name", v).apply()
 
+    // ── Battery / power engine (context/) ──
+
+    /** Wake word mode: SMART (default), ALWAYS, SCREEN_ON. See context.PowerPolicy. */
+    var wakeMode: com.skynet.jarvis.context.WakeMode
+        get() = runCatching { com.skynet.jarvis.context.WakeMode.valueOf(sp.getString("wake_mode", "SMART")!!) }
+            .getOrDefault(com.skynet.jarvis.context.WakeMode.SMART)
+        set(v) = sp.edit().putString("wake_mode", v.name).apply()
+
+    /** Minutes the AI model stays in memory after the screen goes off (on battery). */
+    var llmIdleMinutes: Int
+        get() = sp.getInt("llm_idle_min", 10).coerceIn(1, 120)
+        set(v) = sp.edit().putInt("llm_idle_min", v.coerceIn(1, 120)).apply()
+
+    /** Release the gesture camera while the phone lies face down. */
+    var gesturePauseFaceDown: Boolean
+        get() = sp.getBoolean("gesture_pause_face_down", true)
+        set(v) = sp.edit().putBoolean("gesture_pause_face_down", v).apply()
+
+    /** Remembered home Wi-Fi fingerprints (context.WifiFingerprint.encodeAll). */
+    var homeWifi: String
+        get() = sp.getString("home_wifi", "")!!
+        set(v) = sp.edit().putString("home_wifi", v).apply()
+
+    /** Bluetooth audio device names you marked as your car. */
+    var carDevices: Set<String>
+        get() = sp.getStringSet("car_devices", emptySet())!!.toSet()
+        set(v) = sp.edit().putStringSet("car_devices", v).apply()
+
+    /** Ask "turn on location?" when leaving home with location off and place triggers saved. */
+    var locationAssistant: Boolean
+        get() = sp.getBoolean("location_assistant", true)
+        set(v) = sp.edit().putBoolean("location_assistant", v).apply()
+
+    /** Once a day at most: suggest turning location off when you get home and nothing needs it. */
+    var locationSuggestOff: Boolean
+        get() = sp.getBoolean("location_suggest_off", true)
+        set(v) = sp.edit().putBoolean("location_suggest_off", v).apply()
+
+    /** True while location is on because Skynet turned it on (or you did, from Skynet's prompt). */
+    var skynetLocationOn: Boolean
+        get() = sp.getBoolean("skynet_location_on", false)
+        set(v) = sp.edit().putBoolean("skynet_location_on", v).commit().let { }
+
+    /** When Skynet last suggested turning location on (to recognise "you did it from the prompt"). */
+    var locationSuggestedAt: Long
+        get() = sp.getLong("location_suggested_at", 0)
+        set(v) = sp.edit().putLong("location_suggested_at", v).apply()
+
     fun getDouble(key: String): Double? =
         if (sp.contains(key)) java.lang.Double.longBitsToDouble(sp.getLong(key, 0)) else null
 

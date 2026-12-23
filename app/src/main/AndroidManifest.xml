@@ -9,7 +9,10 @@
          All AI processing (wake word, speech, LLM, gestures) stays on-device. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Normal (install-time) permission. Used ONLY by context/SituationEngine to read the connected
+         Wi-Fi's link properties (gateway, DNS, IPv6 prefix) and recognise home without location/GPS.
+         It grants no network access. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />

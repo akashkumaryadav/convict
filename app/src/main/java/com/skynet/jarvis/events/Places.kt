@@ -21,6 +21,8 @@ import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.skynet.jarvis.actions.Upi
+import com.skynet.jarvis.context.PowerEngine
+import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.data.PlaceDao
@@ -74,7 +76,13 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
         runCatching {
             geo.removeGeofences(pendingIntent()).await()
             val all = dao.all()
-            if (all.isEmpty()) return
+            // Battery: only with saved places, location on, and not while at home (context.PowerPolicy.geofences).
+            val (wanted, why) = PowerEngine.geofencesWanted(ctx, all.isNotEmpty())
+            if (!wanted) {
+                PowerEngine.onGeofences(all.size, 0)
+                if (all.isNotEmpty()) DebugLog.log("POWER", "geofences off: $why")
+                return
+            }
             val request = GeofencingRequest.Builder()
                 .setInitialTrigger(0) // don't fire for places you're already at
                 .addGeofences(all.map {
@@ -87,6 +95,8 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
                 })
                 .build()
             geo.addGeofences(request, pendingIntent()).await()
+            PowerEngine.onGeofences(all.size, all.size)
+            DebugLog.log("POWER", "geofences on: ${all.size} place(s)")
         }.onFailure { Log.w("Skynet", "geofence registration failed", it) }
     }
 

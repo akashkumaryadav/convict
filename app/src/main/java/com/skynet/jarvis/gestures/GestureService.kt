@@ -4,59 +4,101 @@
  */
 package com.skynet.jarvis.gestures
 
+import android.app.NotificationManager
 import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.skynet.jarvis.context.PowerEngine
+import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Camera foreground service for hand gestures. Auto-stops after 10 minutes without seeing a hand. */
+/**
+ * Camera foreground service for hand gestures.
+ * Battery: the camera is released while the screen is off or the phone lies face down (the power
+ * plan, see context.PowerPolicy.gestures) and reopened when that ends; the service auto-stops
+ * after 10 minutes without seeing a hand (paused time counts).
+ */
 class GestureService : LifecycleService() {
     private var tracker: HandTracker? = null
     // Async messages skip vsync barriers, so actions don't wait behind UI frames.
     private val main = Handler.createAsync(Looper.getMainLooper())
+    private lateinit var engine: GestureEngine
+    private var lastActive = 0L
 
     override fun onCreate() {
         super.onCreate()
         startForeground(
             Notifications.ID_GESTURE,
-            Notifications.ongoing(this, "Gesture mode: open palm to arm · then swipe / twist / pinch / point / ✌ · fist = exit. Edit in Skynet → Gestures"),
+            Notifications.ongoing(this, ACTIVE_TEXT),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         )
         running = true
         val prefs = JarvisApp.graph.prefs
         GestureMap.load(this) // into memory now, so no gesture ever touches disk
-        lateinit var engine: GestureEngine
         val actions = GestureActions(this) { engine.disarm() }
         engine = GestureEngine(GestureConfig.forSensitivity(prefs.gestureSensitivity, prefs.gestureMirrored)) { g ->
             val pkg = actions.foregroundApp() // capture the app in front at recognition time
             main.post { actions.perform(g, pkg) }
         }
-        val started = SystemClock.uptimeMillis()
-        tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.start() }
+        lastActive = SystemClock.uptimeMillis()
+        PowerEngine.acquire(this, PowerEngine.OWNER_GESTURES)
+        lifecycleScope.launch {
+            PowerEngine.plan.map { it.gestures to it.gesturesWhy }.distinctUntilChanged().collect { (ok, why) ->
+                if (ok) resume() else pause(why)
+            }
+        }
 
         lifecycleScope.launch {
             while (isActive) {
                 delay(60_000)
-                val last = maxOf(tracker?.lastHandSeenAt() ?: 0L, started)
-                if (SystemClock.uptimeMillis() - last > 10 * 60_000) stopSelf()
+                val last = maxOf(tracker?.lastHandSeenAt() ?: 0L, lastActive)
+                if (SystemClock.uptimeMillis() - last > 10 * 60_000) {
+                    DebugLog.log("POWER", "gesture mode stopped: no hand for 10 min")
+                    stopSelf()
+                }
             }
         }
     }
 
+    private fun resume() {
+        if (tracker != null) return
+        lastActive = SystemClock.uptimeMillis()
+        tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.start() }
+        status(ACTIVE_TEXT)
+    }
+
+    private fun pause(why: String) {
+        val t = tracker ?: return
+        lastActive = maxOf(lastActive, t.lastHandSeenAt())
+        t.close()
+        tracker = null
+        engine.disarm()
+        status("Gesture mode paused — $why. Resumes by itself.")
+    }
+
+    private fun status(text: String) =
+        getSystemService(NotificationManager::class.java).notify(Notifications.ID_GESTURE, Notifications.ongoing(this, text))
+
     override fun onDestroy() {
         running = false
         tracker?.close()
+        tracker = null
+        PowerEngine.release(PowerEngine.OWNER_GESTURES)
         super.onDestroy()
     }
 
     companion object {
+        private const val ACTIVE_TEXT =
+            "Gesture mode: open palm to arm · then swipe / twist / pinch / point / ✌ · fist = exit. Edit in Skynet → Gestures"
         @Volatile var running = false
             private set
     }

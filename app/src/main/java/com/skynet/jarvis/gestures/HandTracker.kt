@@ -32,7 +32,7 @@ import java.util.concurrent.Executors
 
 /**
  * Front camera → MediaPipe Hand Landmarker (21 points) → callback.
- * Battery saver: ~5 fps while no hand is visible, full rate once a hand appears.
+ * Battery saver: ~5 fps while no hand is visible (~3 fps after a minute), full rate once a hand appears.
  * Debug mode passes a [preview] surface to also show the camera feed (4:3, same as analysis,
  * so the landmark overlay lines up).
  */
@@ -110,13 +110,22 @@ class HandTracker(
     }
 
     private fun analyze(img: ImageProxy) {
+        analyzeFrame(img)
+        // Battery: while no hand is visible, park the analyzer thread after each frame. With
+        // KEEP_ONLY_LATEST, frames that arrive meanwhile are dropped *before* CameraX converts them
+        // to RGBA, so idle scanning costs ~5 fps (≈3 fps after a minute) of work, not 30.
+        if (throttleIdle && !closed) {
+            val sinceHand = SystemClock.uptimeMillis() - lastHandAt
+            if (sinceHand > 2000) runCatching { Thread.sleep(if (sinceHand > 60_000) DEEP_IDLE_SLEEP_MS else IDLE_SLEEP_MS) }
+        }
+    }
+
+    private fun analyzeFrame(img: ImageProxy) {
         img.use {
             val lm = landmarker ?: return
             frame++
             frames++
             val now = SystemClock.uptimeMillis()
-            val idle = now - lastHandAt > 2000
-            if (throttleIdle && idle && frame % 6 != 0L) return // ~5 fps scan while idle
 
             val bitmap = frameBitmap(img)
             val opts = optionsFor(img.imageInfo.rotationDegrees)
@@ -164,6 +173,9 @@ class HandTracker(
         private set
 
     companion object {
+        private const val IDLE_SLEEP_MS = 170L
+        private const val DEEP_IDLE_SLEEP_MS = 300L
+
         /** Rotate a normalized sensor-frame point clockwise by [deg] into the upright frame. */
         fun upright(x: Float, y: Float, z: Float, deg: Int): P = when (((deg % 360) + 360) % 360) {
             90 -> P(1f - y, x, z)

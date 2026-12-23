@@ -4,17 +4,25 @@
  */
 package com.skynet.jarvis.voice
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Perf
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
 import java.io.File
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Always-on, offline wake word: "Convict".
@@ -24,16 +32,23 @@ import java.io.File
  * Model: vosk-model-small-en-in (Indian English, ~36 MB) unzipped to
  *   /sdcard/Android/data/com.skynet.jarvis/files/models/vosk/
  *
- * If you later train a dedicated openWakeWord model, implement the same start/stop API.
+ * Battery: instead of Vosk's SpeechService (which decodes every audio frame), Skynet reads the
+ * mic itself in 50 ms frames and runs an [EnergyGate] first: only frames louder than the room's
+ * noise floor (plus 300 ms of pre-roll) reach the Vosk decoder. In a quiet room that skips most
+ * of the decoding work. The mic itself stays open while started (it's the cheap part).
+ *
+ * Audit.expect/unexpect(MICROPHONE, "Wake word") brackets exactly the time the mic is open.
  */
-class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit) : RecognitionListener {
+class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit) {
 
     private var model: Model? = null
-    private var service: SpeechService? = null
+    private var loop: Loop? = null
     private var lastWake = 0L
+    private val main = Handler(Looper.getMainLooper())
 
     val modelDir: File get() = File(ctx.getExternalFilesDir("models"), "vosk")
     val modelPresent: Boolean get() = File(modelDir, "am").exists() || File(modelDir, "conf").exists()
+    val listening: Boolean get() = loop != null
 
     /** Loads the model (slow, ~1s). Call off the main thread. */
     fun prepare(): Boolean {
@@ -44,23 +59,27 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
             .isSuccess
     }
 
+    /** Main thread. Opens the mic and starts spotting. No-op if already listening or model not loaded. */
     fun start() {
-        if (service != null) return
+        if (loop != null) return
         val m = model ?: return
         runCatching {
-            val rec = Recognizer(m, 16000f, """["$WORD", "[unk]"]""")
-            com.skynet.jarvis.audit.Audit.expect(com.skynet.jarvis.audit.Category.MICROPHONE, "Wake word")
-            service = SpeechService(rec, 16000f).also { it.startListening(this) }
-        }.onFailure { Log.e("Skynet", "wake word start failed", it) }
+            val rec = Recognizer(m, RATE.toFloat(), """["$WORD", "[unk]"]""")
+            Audit.expect(Category.MICROPHONE, "Wake word")
+            loop = Loop(rec).also { it.start() }
+        }.onFailure {
+            Log.e("Skynet", "wake word start failed", it)
+            if (loop == null) Audit.unexpect(Category.MICROPHONE, "Wake word")
+        }
     }
 
+    /** Main thread. Closes the mic (waits briefly for the audio thread to release it). */
     fun stop() {
-        service?.let {
-            it.stop()
-            it.shutdown()
-        }
-        if (service != null) com.skynet.jarvis.audit.Audit.unexpect(com.skynet.jarvis.audit.Category.MICROPHONE, "Wake word")
-        service = null
+        val l = loop ?: return
+        loop = null
+        l.running = false
+        if (Thread.currentThread() !== l) runCatching { l.join(600) }
+        Audit.unexpect(Category.MICROPHONE, "Wake word")
     }
 
     fun release() {
@@ -69,11 +88,19 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
         model = null
     }
 
-    private fun check(json: String?, field: String) {
-        val text = json?.let { runCatching { JSONObject(it).optString(field) }.getOrNull() } ?: return
-        if (text.split(' ').any { it == WORD }) {
+    private fun heard(text: String?, field: String): Boolean {
+        if (text.isNullOrEmpty()) return false
+        val words = runCatching { JSONObject(text).optString(field) }.getOrNull() ?: return false
+        return words.split(' ').any { it == WORD }
+    }
+
+    /** Called on the audio thread when the word was heard. */
+    private fun detected(l: Loop, field: String) {
+        l.running = false // stop decoding right away; the mic closes when the thread exits
+        main.post {
+            if (loop !== l) return@post
             val now = SystemClock.uptimeMillis()
-            if (now - lastWake < 2000) return
+            if (now - lastWake < 2000) { stop(); start(); return@post }
             lastWake = now
             Perf.begin("wake word ($field)")
             DebugLog.log("VOICE", "wake word \"$WORD\" heard ($field)")
@@ -82,14 +109,67 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
         }
     }
 
-    override fun onPartialResult(hypothesis: String?) = check(hypothesis, "partial")
-    override fun onResult(hypothesis: String?) = check(hypothesis, "text")
-    override fun onFinalResult(hypothesis: String?) = check(hypothesis, "text")
-    override fun onError(exception: Exception?) {
-        Log.e("Skynet", "wake word error", exception)
-        stop()
-    }
-    override fun onTimeout() = Unit
+    private inner class Loop(private val rec: Recognizer) : Thread("wake-word") {
+        @Volatile var running = true
 
-    companion object { const val WORD = "convict" }
+        @SuppressLint("MissingPermission") // RECORD_AUDIO is checked by the caller's setup flow; failure is handled
+        override fun run() {
+            val frame = RATE / 20 // 50 ms
+            val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            var ar: AudioRecord? = null
+            try {
+                ar = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, frame * 2 * 8))
+                if (ar.state != AudioRecord.STATE_INITIALIZED) error("AudioRecord not initialized (mic busy?)")
+                ar.startRecording()
+                val gate = EnergyGate()
+                val preRoll = ArrayDeque<ShortArray>()
+                var buf = ShortArray(frame)
+                while (running) {
+                    val n = ar.read(buf, 0, frame)
+                    if (n < 0) error("AudioRecord.read = $n")
+                    if (n == 0) continue
+                    framesTotal.incrementAndGet()
+                    when (gate.offer(EnergyGate.levelDb(buf, n))) {
+                        EnergyGate.Decision.SKIP -> {
+                            preRoll.addLast(buf)
+                            buf = if (preRoll.size > gate.preRollFrames) preRoll.removeFirst() else ShortArray(frame)
+                        }
+                        EnergyGate.Decision.START -> {
+                            while (preRoll.isNotEmpty() && running) feed(preRoll.removeFirst())
+                            feed(buf)
+                        }
+                        EnergyGate.Decision.FEED -> feed(buf)
+                        EnergyGate.Decision.END -> if (heard(rec.finalResult, "text")) detected(this, "text") // also resets
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e("Skynet", "wake word audio failed", t)
+                DebugLog.log("VOICE", "wake word stopped: ${t.message}")
+                val me = this
+                main.post { if (loop === me) stop() }
+            } finally {
+                runCatching { ar?.stop() }
+                runCatching { ar?.release() }
+                runCatching { rec.close() }
+            }
+        }
+
+        private fun feed(b: ShortArray) {
+            if (!running) return
+            framesDecoded.incrementAndGet()
+            if (rec.acceptWaveForm(b, b.size)) {
+                if (heard(rec.result, "text")) detected(this, "text")
+            } else if (heard(rec.partialResult, "partial")) detected(this, "partial")
+        }
+    }
+
+    companion object {
+        const val WORD = "convict"
+        private const val RATE = 16000
+
+        /** Since process start: how many mic frames were heard vs. actually decoded (Setup → Battery). */
+        val framesTotal = AtomicLong()
+        val framesDecoded = AtomicLong()
+    }
 }

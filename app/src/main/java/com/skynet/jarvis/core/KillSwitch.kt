@@ -15,6 +15,7 @@ import com.google.android.gms.location.LocationServices
 import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
+import com.skynet.jarvis.context.PowerEngine
 import com.skynet.jarvis.events.AlarmReceiver
 import com.skynet.jarvis.events.BootReceiver
 import com.skynet.jarvis.events.GeofenceReceiver
@@ -43,7 +44,11 @@ object KillSwitch {
 
     fun isOff(ctx: Context) = sp(ctx).getBoolean("off", false)
 
-    /** Every component that can wake Skynet without you opening it. */
+    /**
+     * Every component that can wake Skynet without you opening it. (The power engine's receivers,
+     * network/audio callbacks and sensors are registered at runtime only, so stopping the services
+     * and exiting the process removes them; nothing to disable here.)
+     */
     private fun wakeComponents(ctx: Context) = listOf(
         SmsReceiver::class.java, BootReceiver::class.java, AlarmReceiver::class.java,
         GeofenceReceiver::class.java, NotificationActionReceiver::class.java,
@@ -59,6 +64,9 @@ object KillSwitch {
             .putBoolean("was_gestures", GestureService.running)
             .commit()
         Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
+
+        // 0. Power engine: stop every signal listener, and switch location back off if Skynet turned it on
+        runCatching { PowerEngine.shutdownForKillSwitch(app) }
 
         // 1. Services
         app.stopService(Intent(app, JarvisService::class.java))

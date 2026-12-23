@@ -67,6 +67,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         peopleCard(root)
         placesCard(root)
         preferencesCard(root)
+        batteryCard(root)
         accessLogCard(root)
         privacyCard(root)
         aboutCard(root)
