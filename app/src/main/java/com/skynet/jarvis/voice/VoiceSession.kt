@@ -52,7 +52,18 @@ class VoiceSession(
     }
 
     companion object {
-        fun fastUnderstood(partial: String): Boolean = FastParser.parse(partial) != null
+        /**
+         * Commit on a partial only for harmless actions. Anything that reaches another person
+         * (call, message, reply, payment) waits for the full sentence: a pause after "call papa"
+         * must not dial before you finish ("call papa's office").
+         */
+        fun fastUnderstood(partial: String): Boolean {
+            val rule = FastParser.parse(partial) ?: return false
+            return rule.actions.none {
+                it is com.skynet.jarvis.rules.Action.Call || it is com.skynet.jarvis.rules.Action.SendMessage ||
+                    it is com.skynet.jarvis.rules.Action.Pay || it is com.skynet.jarvis.rules.Action.Reply
+            }
+        }
 
         /** A partial that is unmistakably yes or no (confirmation answers). */
         fun clearAnswer(partial: String): Boolean {

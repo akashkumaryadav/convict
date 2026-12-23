@@ -15,7 +15,8 @@ class VoiceSessionTest {
     }
 
     @Test fun earlyCommitOnlyForFastCommands() {
-        assertTrue(VoiceSession.fastUnderstood("call papa"))
+        assertFalse(VoiceSession.fastUnderstood("call papa")) // outbound waits for the full sentence
+        assertTrue(VoiceSession.fastUnderstood("volume badhao"))
         assertFalse(VoiceSession.fastUnderstood("call papa when"))
         assertFalse(VoiceSession.fastUnderstood("if mom messages"))
     }
