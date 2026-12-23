@@ -37,7 +37,7 @@ class EventBus(private val scope: CoroutineScope) {
     }
 
     suspend fun dispatch(event: Event) {
-        Log.d("Skynet", "event: $event")
+        DebugLog.log("EVENT", event.toString())
         for (l in listeners) {
             runCatching { l(event) }.onFailure { Log.e("Skynet", "listener failed for $event", it) }
         }

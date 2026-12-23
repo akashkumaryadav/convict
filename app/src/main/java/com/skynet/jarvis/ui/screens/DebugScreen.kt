@@ -1,0 +1,329 @@
+package com.skynet.jarvis.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.camera.view.PreviewView
+import androidx.core.app.NotificationManagerCompat
+import com.skynet.jarvis.actions.JarvisAccessibilityService
+import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.Event
+import com.skynet.jarvis.finance.TransactionParser
+import com.skynet.jarvis.gestures.Gesture
+import com.skynet.jarvis.gestures.GestureActions
+import com.skynet.jarvis.gestures.GestureConfig
+import com.skynet.jarvis.gestures.GestureDiag
+import com.skynet.jarvis.gestures.GestureEngine
+import com.skynet.jarvis.gestures.GestureService
+import com.skynet.jarvis.gestures.HandTracker
+import com.skynet.jarvis.gestures.P
+import com.skynet.jarvis.ui.MainActivity
+import com.skynet.jarvis.ui.debug.LandmarkOverlay
+import com.skynet.jarvis.ui.neo.Neo
+import com.skynet.jarvis.ui.neo.NeoPopButton
+import com.skynet.jarvis.ui.neo.NeoPopButton.Style
+import com.skynet.jarvis.ui.neo.add
+import com.skynet.jarvis.ui.neo.card
+import com.skynet.jarvis.ui.neo.chips
+import com.skynet.jarvis.ui.neo.column
+import com.skynet.jarvis.ui.neo.h1
+import com.skynet.jarvis.ui.neo.input
+import com.skynet.jarvis.ui.neo.label
+import com.skynet.jarvis.ui.neo.mono
+import com.skynet.jarvis.ui.neo.muted
+import com.skynet.jarvis.ui.neo.pop
+import com.skynet.jarvis.ui.neo.status
+import com.skynet.jarvis.ui.neo.text
+import com.skynet.jarvis.voice.JarvisService
+import com.skynet.jarvis.voice.SpeechInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** See what Skynet sees, test each sense in isolation, and simulate events — without side effects by default. */
+class DebugScreen(host: MainActivity) : Screen(host) {
+    private val tabs = listOf("Gestures", "Command", "Voice", "Senses", "SMS parser", "Log")
+    private var tab = 0
+    private var tracker: HandTracker? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun build(root: LinearLayout): Unit = with(root) {
+        label("Debug mode")
+        h1("What's working")
+        muted("Test each part on its own. Dry run is on by default — nothing gets performed.", 16)
+        lateinit var content: LinearLayout
+        chips(tabs, tab) { i -> tab = i; stopCamera(); content.removeAllViews(); content.renderTab() }
+        content = column()
+        content.renderTab()
+    }
+
+    override fun onHide() = stopCamera()
+
+    private fun LinearLayout.renderTab() = when (tab) {
+        0 -> gestures()
+        1 -> command()
+        2 -> voice()
+        3 -> senses()
+        4 -> parser()
+        else -> log()
+    }
+
+    // ───────────────────────── Gestures ─────────────────────────
+    private fun LinearLayout.gestures() {
+        var dryRun = true
+        val actions = GestureActions(host)
+
+        val frame = FrameLayout(context).apply { setBackgroundColor(Neo.SURFACE) }
+        val preview = PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE // so the overlay draws on top
+        }
+        val overlay = LandmarkOverlay(context)
+        frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        addView(frame, LinearLayout.LayoutParams(-1, Neo.dp(context, 380)).apply { bottomMargin = Neo.dp(context, 12) })
+
+        val readout = mono("Camera off.")
+        val lastGesture = text("", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
+        val lastDetail = muted("", 12)
+        val history = mutableListOf<String>()
+        val historyView = mono("", 12)
+
+        lateinit var cameraBtn: NeoPopButton
+        val dryBtn = pop("Dry run: ON — actions are only shown", Style.SECONDARY, compact = true) {}
+        dryBtn.setOnClickListener {
+            dryRun = !dryRun
+            dryBtn.label = if (dryRun) "Dry run: ON — actions are only shown" else "Dry run: OFF — actions are performed"
+            dryBtn.style = if (dryRun) Style.SECONDARY else NeoPopButton.Style.DANGER
+            dryBtn.invalidate()
+        }
+
+        cameraBtn = pop("Start camera", Style.PRIMARY, compact = true) {
+            if (tracker != null) { stopCamera(); cameraBtn.label = "Start camera"; readout.text = "Camera off."; overlay.update(null, com.skynet.jarvis.gestures.Pose.OTHER, false); return@pop }
+            host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
+                if (GestureService.running) host.stopService(Intent(host, GestureService::class.java)) // free the camera
+                var lastHand: List<P>? = null
+                val engine = GestureEngine(
+                    GestureConfig(mirrored = g.prefs.gestureMirrored),
+                    onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions) } },
+                ) { gesture ->
+                    main.post {
+                        val plan = actions.plan(gesture)
+                        lastGesture.text = "${name(gesture)}  →  ${plan.description}"
+                        lastDetail.text = "in ${actions.foregroundApp()} · " + if (dryRun) "dry run, not performed" else "performed"
+                        if (!dryRun) plan.run()
+                        DebugLog.log("GESTURE", "[debug${if (dryRun) " dry" else ""}] ${name(gesture)} → ${plan.description}")
+                        val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                        history.add(0, "$ts  ${name(gesture)} → ${plan.description}")
+                        while (history.size > 8) history.removeAt(history.size - 1)
+                        historyView.text = history.joinToString("\n")
+                    }
+                }
+                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false) { hand, ts ->
+                    lastHand = hand
+                    engine.onFrame(hand, ts)
+                }
+                if (t.start()) { tracker = t; cameraBtn.label = "Stop camera" }
+                else readout.text = "Hand model missing from the app (assets/hand_landmarker.task)."
+            }
+        }
+
+        card {
+            label("How to test")
+            muted("✋ Hold an open palm ~0.4 s → ARMED (skeleton turns lime)\n" +
+                "🤏 Claw + twist → volume knob (15° per step)\n" +
+                "✋ Swipe left = next · swipe right = back\n" +
+                "👍 Hold → confirm pending action  ·  ✊ Hold 1.2 s → exit", 0)
+        }
+        label("Recent gestures")
+        removeView(historyView); add(historyView, 0)
+    }
+
+    private fun name(g: Gesture) = when (g) {
+        is Gesture.Knob -> if (g.step > 0) "Knob ↻" else "Knob ↺"
+        is Gesture.Swipe -> "Swipe ${g.dir.name.lowercase()}"
+        Gesture.Armed -> "Armed"
+        Gesture.ThumbsUp -> "Thumbs up"
+        Gesture.Exit -> "Fist (exit)"
+    }
+
+    private fun describe(d: GestureDiag, actions: GestureActions): String {
+        val fingers = listOf("index", "middle", "ring", "pinky")
+        return buildString {
+            appendLine("hand      ${if (d.handVisible) "visible" else "—"}   ·   fps ${"%.0f".format(tracker?.fps ?: 0f)}")
+            appendLine(if (d.handVisible) "pose      ${d.pose}  (held ${d.heldMs} ms)" else "pose      —")
+            if (d.fingerRatios.isNotEmpty()) appendLine("fingers   " + d.fingerRatios.mapIndexed { i, r -> "${fingers[i]} ${"%.2f".format(r)}" }.joinToString("  "))
+            appendLine("          open>1.65 claw 1.25–1.75 curled<1.25")
+            appendLine("roll      ${"%.0f".format(d.rollDeg)}°   knob accum ${"%+.0f".format(d.knobAccumDeg)}° / 15°")
+            appendLine("swipe dx  ${"%+.2f".format(d.swipeDx)}  (needs ±0.22)")
+            appendLine("armed     ${if (d.armedMsLeft > 0) "${d.armedMsLeft} ms left" else "no"}")
+            append("app       ${actions.foregroundApp()}")
+        }
+    }
+
+    private fun stopCamera() {
+        tracker?.close()
+        tracker = null
+    }
+
+    // ───────────────────────── Command lab ─────────────────────────
+    private fun LinearLayout.command() {
+        muted("Type or speak a command to see exactly how Skynet understands it — nothing runs until you press Execute.")
+        val q = input("e.g. agar mummy ka message aaye to bolo call karunga", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        val out = column()
+
+        fun analyze(t: String) {
+            out.removeAllViews(); out.muted("Analyzing…")
+            scope.launch {
+                val a = g.router.analyze(t)
+                out.removeAllViews()
+                out.card {
+                    label("Result")
+                    status(a.rule != null, "${a.source} · ${a.millis} ms · language ${if (a.lang == "hi") "Hindi/Hinglish" else "English"}")
+                    a.description?.let { text(it, 16f, Neo.TEXT, Neo.medium, bottomDp = 10) }
+                    if (a.rule != null) status(!a.needsConfirmation, if (a.needsConfirmation) "Would ask “Shall I?” first" else "Runs immediately", 12)
+                    a.ruleJson?.let { label("Rule JSON"); mono(it, 12) }
+                    a.llmRaw?.let { label("Raw model output"); mono(it, 12) }
+                    a.rule?.let { rule ->
+                        pop("Execute for real", Style.DANGER, compact = true, bottomDp = 0) {
+                            scope.launch { host.toast(g.router.execute(rule, a.lang)) }
+                        }
+                    }
+                }
+            }
+        }
+
+        pop("Analyze", Style.PRIMARY, compact = true) { q.text.toString().trim().takeIf { it.isNotEmpty() }?.let(::analyze) }
+        pop("🎙 Speak instead", Style.SECONDARY, compact = true) {
+            host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) {
+                scope.launch {
+                    val wasListening = JarvisService.running
+                    if (wasListening) { host.stopService(Intent(host, JarvisService::class.java)); delay(400) } // free the mic
+                    out.removeAllViews(); out.muted("Listening… speak now")
+                    val speech = SpeechInput(host, g.prefs)
+                    val heard = speech.listenOnce()
+                    if (wasListening) JarvisService.start(host)
+                    if (heard.isNullOrBlank()) { out.removeAllViews(); out.status(false, "Heard nothing — ${speech.lastError ?: "silence"}") }
+                    else { q.setText(heard); analyze(heard) }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── Voice ─────────────────────────
+    private fun LinearLayout.voice() {
+        val st = column()
+        scope.launch {
+            while (isActive) {
+                st.removeAllViews()
+                st.status(JarvisService.running, "Listening service ${if (JarvisService.running) "running" else "stopped"}")
+                val wake = g.models.state.value[com.skynet.jarvis.models.ModelKind.WAKE]
+                st.status(wake is com.skynet.jarvis.models.ModelState.Installed, "Wake-word model ${if (wake is com.skynet.jarvis.models.ModelState.Installed) "installed" else "missing"}")
+                st.status(g.llm.available, "Brain (LLM) ${if (g.llm.available) "installed" else "missing — simple commands only"}")
+                st.status(true, "Speech language: ${g.prefs.speechLang}", 14)
+                delay(1000)
+            }
+        }
+        pop("Simulate wake word (full voice turn)", Style.PRIMARY, compact = true) {
+            host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host, talk = true) }
+        }
+        pop("Speak English test", Style.SECONDARY, compact = true) { g.speaker.say("Hello, I am Skynet. Voice output is working.") }
+        pop("Speak Hindi test", Style.SECONDARY, compact = true) { g.speaker.say("नमस्ते, मैं स्काईनेट हूँ। आवाज़ ठीक काम कर रही है।") }
+        pop("Download offline speech packs", Style.SECONDARY, compact = true) { SpeechInput(host, g.prefs).downloadLanguagePacks() }
+        label("Voice activity")
+        val lines = mono("")
+        scope.launch {
+            DebugLog.entries.collect { all -> lines.text = format(all.filter { it.tag == "VOICE" || it.tag == "BRAIN" }.take(12)).ifEmpty { "Nothing yet — say “Convict”." } }
+        }
+    }
+
+    // ───────────────────────── Senses + simulator ─────────────────────────
+    private fun LinearLayout.senses() {
+        val live = column()
+        scope.launch {
+            while (isActive) {
+                live.removeAllViews()
+                val a11y = JarvisAccessibilityService.instance
+                live.status(a11y != null, "Accessibility ${if (a11y != null) "on — app in front: ${a11y.foregroundPackage.ifBlank { "?" }}" else "off"}")
+                live.status(NotificationManagerCompat.getEnabledListenerPackages(host).contains(host.packageName), "Notification access")
+                live.status(GestureService.running, "Gesture service ${if (GestureService.running) "running" else "stopped"}")
+                live.status(JarvisService.running, "Listening service (also watches call state)", 14)
+                delay(1000)
+            }
+        }
+        card {
+            label("Test Skynet's hands")
+            muted("Switch to another app within 3 s to see it act there.")
+            pop("Back in 3 s", Style.SECONDARY, compact = true) {
+                scope.launch { delay(3000); JarvisAccessibilityService.instance?.back() ?: host.toast("Accessibility is off") }
+            }
+            pop("Swipe left in 3 s", Style.SECONDARY, compact = true, bottomDp = 0) {
+                scope.launch { delay(3000); JarvisAccessibilityService.instance?.swipe(0.85f, 0.5f, 0.15f, 0.5f) ?: host.toast("Accessibility is off") }
+            }
+        }
+        card(accentTop = Neo.WARN) {
+            label("Simulate events (rules really fire)")
+            muted("Feeds a fake event into the rule engine — check Log to see which rules matched.")
+            val who = input("Sender name (e.g. Mummy)")
+            val msg = input("Message text")
+            pop("Simulate WhatsApp message", Style.SECONDARY, compact = true) {
+                scope.launch { g.events.dispatch(Event.NotificationPosted("com.whatsapp", who.text.toString(), msg.text.toString(), "debug-${System.currentTimeMillis()}")) }
+                host.toast("Sent — see Log")
+            }
+            pop("Simulate call ended", Style.SECONDARY, compact = true) { scope.launch { g.events.dispatch(Event.CallEnded) }; host.toast("Sent — see Log") }
+            val place = input("Place name")
+            pop("Simulate arriving at place", Style.SECONDARY, compact = true, bottomDp = 0) {
+                scope.launch { g.events.dispatch(Event.PlaceEntered(place.text.toString().lowercase().trim())) }; host.toast("Sent — see Log")
+            }
+        }
+    }
+
+    // ───────────────────────── SMS parser lab ─────────────────────────
+    private fun LinearLayout.parser() {
+        muted("Paste a bank SMS or UPI notification to see how the ledger would read it.")
+        val sms = input("Rs.450.00 debited from A/c XX1234 to VPA swiggy@icici", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        val out = column()
+        pop("Parse", Style.PRIMARY, compact = true) {
+            out.removeAllViews()
+            val t = sms.text.toString().ifBlank { sms.hint.toString() }
+            val p = TransactionParser.parse(t)
+            if (p == null) out.status(false, "Not a transaction (OTP/offer/no amount or direction)")
+            else out.card {
+                status(true, "${if (p.isDebit) "Debit" else "Credit"} · ${Neo.rupees(p.amount)}")
+                status(true, "Merchant: ${p.merchant}")
+                status(p.category != "other", "Category: ${p.category}${if (p.category == "other") " (LLM would guess if installed)" else ""}", 12)
+                pop("Add to ledger for real", Style.DANGER, compact = true, bottomDp = 0) {
+                    scope.launch { g.finance.ingest(t, "debug"); host.toast("Added — see Money tab") }
+                }
+            }
+        }
+    }
+
+    // ───────────────────────── Live log ─────────────────────────
+    private fun LinearLayout.log() {
+        val filters = listOf("All", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET")
+        var f = 0
+        lateinit var lines: TextView
+        fun render(all: List<DebugLog.Entry>) {
+            val shown = if (f == 0) all else all.filter { it.tag == filters[f] }
+            lines.text = format(shown.take(80)).ifEmpty { "No entries yet." }
+        }
+        chips(filters, 0) { i -> f = i; render(DebugLog.entries.value) } // filter row above what it filters
+        pop("Clear", Style.SECONDARY, compact = true) { DebugLog.clear() }
+        lines = mono("")
+        scope.launch { DebugLog.entries.collect(::render) }
+    }
+
+    private fun format(entries: List<DebugLog.Entry>): String {
+        val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        return entries.joinToString("\n") { "${fmt.format(Date(it.time))} ${it.tag.padEnd(7)} ${it.msg}" }
+    }
+}

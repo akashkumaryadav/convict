@@ -1,6 +1,6 @@
 package com.skynet.jarvis.rules
 
-import android.util.Log
+import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.actions.ActionContext
 import com.skynet.jarvis.actions.ActionExecutor
 import com.skynet.jarvis.core.Event
@@ -65,7 +65,7 @@ class RuleEngine(
                 continue
             }
             val ctx = match(rule, event) ?: continue
-            Log.i("Skynet", "rule fired: ${rule.description}")
+            DebugLog.log("RULE", "fired: ${Describe.rule(rule)}")
 
             // Delete first so a slow action can't let the same once-rule fire twice.
             if (rule.once) store.delete(rule.id)

@@ -60,6 +60,7 @@ dependencies {
     implementation("androidx.camera:camera-core:1.4.1")
     implementation("androidx.camera:camera-camera2:1.4.1")
     implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1") // PreviewView for Debug → Gestures
 
     // Geofencing ("I'm at my regular shop")
     implementation("com.google.android.gms:play-services-location:21.3.0")

@@ -10,6 +10,7 @@ import android.telecom.TelecomManager
 import android.util.Log
 import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.brain.Prompts
+import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Memory
 import com.skynet.jarvis.core.Notifications
@@ -56,9 +57,13 @@ class ActionExecutor(
         val out = mutableListOf<String>()
         for (a in actions) {
             runCatching { run(a, ac) }
-                .onSuccess { it?.let(out::add) }
+                .onSuccess {
+                    DebugLog.log("ACTION", "✓ ${Describe.action(a)}${it?.let { r -> " → $r" } ?: ""}")
+                    it?.let(out::add)
+                }
                 .onFailure {
                     Log.e("Skynet", "action failed: $a", it)
+                    DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${it.message}")
                     val msg = "Couldn't ${Describe.action(a)}: ${it.message}"
                     Notifications.info(ctx, msg)
                     out += Lang.t(ac.lang, msg, "यह नहीं हो पाया: ${Describe.action(a)}")

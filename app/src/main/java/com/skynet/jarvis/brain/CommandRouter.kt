@@ -1,11 +1,26 @@
 package com.skynet.jarvis.brain
 
+import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleEngine
+import com.skynet.jarvis.rules.RuleJson
 import com.skynet.jarvis.rules.Trigger
+
+/** How a command was understood — without running it (Debug → Command lab). */
+data class Analysis(
+    val utterance: String,
+    val lang: String,
+    val source: String,          // "fast path", "on-device LLM", "not understood", "LLM not installed"
+    val rule: Rule?,
+    val ruleJson: String?,
+    val llmRaw: String?,
+    val description: String?,
+    val needsConfirmation: Boolean,
+    val millis: Long,
+)
 
 /**
  * Utterance → rule → (confirm) → engine.
@@ -15,33 +30,52 @@ class CommandRouter(
     private val compiler: RuleCompiler,
     private val engine: RuleEngine,
 ) {
+    suspend fun analyze(utterance: String): Analysis {
+        val start = System.currentTimeMillis()
+        val lang = Lang.detect(utterance)
+        val fast = FastParser.parse(utterance)
+        var raw: String? = null
+        val (rule, source) = when {
+            fast != null -> fast to "fast path"
+            !compiler.available -> null to "LLM not installed"
+            else -> compiler.compileRaw(utterance).let { (r, parsed) -> raw = r; parsed to if (parsed != null) "on-device LLM" else "not understood" }
+        }
+        return Analysis(
+            utterance, lang, source, rule,
+            rule?.let { RuleJson.encodeToString(Rule.serializer(), it) },
+            raw, rule?.let(Describe::rule), rule?.let(::needsConfirmation) ?: false,
+            System.currentTimeMillis() - start,
+        ).also { DebugLog.log("BRAIN", "\"$utterance\" → ${it.source}${it.description?.let { d -> ": $d" } ?: ""} (${it.millis} ms)") }
+    }
+
     /**
      * @param ask speaks a question and returns the user's answer (voice), or auto-confirms (typed UI).
      * @return what to say back.
      */
     suspend fun handle(utterance: String, ask: suspend (String) -> String?): String {
-        val lang = Lang.detect(utterance)
-        val fast = FastParser.parse(utterance)
-        val rule: Rule = fast
-            ?: (if (compiler.available) compiler.compile(utterance) else null)
-            ?: return if (compiler.available) {
-                Lang.t(lang, "Sorry, I didn't understand that.", "माफ़ कीजिए, समझ नहीं आया।")
-            } else {
-                Lang.t(lang, "I can only do simple commands until the on-device model is installed.",
-                    "ऑन-डिवाइस मॉडल इंस्टॉल होने तक मैं सिर्फ़ आसान कमांड कर सकता हूँ।")
-            }
+        val a = analyze(utterance)
+        val lang = a.lang
+        val rule = a.rule ?: return when (a.source) {
+            "LLM not installed" -> Lang.t(lang, "I can only do simple commands until the on-device model is installed.",
+                "ऑन-डिवाइस मॉडल इंस्टॉल होने तक मैं सिर्फ़ आसान कमांड कर सकता हूँ।")
+            else -> Lang.t(lang, "Sorry, I didn't understand that.", "माफ़ कीजिए, समझ नहीं आया।")
+        }
 
-        val description = Describe.rule(rule)
-        if (needsConfirmation(rule)) {
+        val description = a.description ?: Describe.rule(rule)
+        if (a.needsConfirmation) {
             val answer = ask(Lang.t(lang, "$description. Shall I?", "$description. कर दूँ?"))
             if (!Lang.isYes(answer)) return Lang.t(lang, "Okay, cancelled.", "ठीक है, रद्द कर दिया।")
         }
+        return execute(rule, lang)
+    }
 
+    /** Runs/saves an already-understood rule (Debug → Execute skips the spoken confirmation). */
+    suspend fun execute(rule: Rule, lang: String): String {
         val feedback = engine.add(rule, lang)
         return feedback ?: if (rule.trigger is Trigger.Now) {
             Lang.t(lang, "Done.", "हो गया।")
         } else {
-            Lang.t(lang, "Got it. $description", "ठीक है। $description")
+            Lang.t(lang, "Got it. ${Describe.rule(rule)}", "ठीक है। ${Describe.rule(rule)}")
         }
     }
 

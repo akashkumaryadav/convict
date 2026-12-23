@@ -80,8 +80,21 @@ object Poses {
  *   👍 (hold)         → ThumbsUp (confirms a pending action)
  *   fist (hold)       → Exit
  */
+/** What the engine "sees" on each frame — shown live in Debug → Gestures. */
+data class GestureDiag(
+    val handVisible: Boolean,
+    val pose: Pose,
+    val heldMs: Long,
+    val fingerRatios: List<Float>,
+    val rollDeg: Double,
+    val armedMsLeft: Long,
+    val knobAccumDeg: Double,
+    val swipeDx: Float,
+)
+
 class GestureEngine(
     private val cfg: GestureConfig = GestureConfig(),
+    private val onDiag: ((GestureDiag) -> Unit)? = null,
     private val emit: (Gesture) -> Unit,
 ) {
     private var pose = Pose.OTHER
@@ -96,6 +109,26 @@ class GestureEngine(
     private var lastSwipe = 0L
 
     fun onFrame(hand: List<P>?, t: Long) {
+        step(hand, t)
+        onDiag?.invoke(diag(hand, t))
+    }
+
+    private fun diag(hand: List<P>?, t: Long): GestureDiag {
+        val ok = hand != null && hand.size >= 21
+        val dx = if (track.size >= 2) track.last().second.x - track.first().second.x else 0f
+        return GestureDiag(
+            handVisible = ok,
+            pose = if (ok) pose else Pose.OTHER,
+            heldMs = if (ok) t - poseSince else 0,
+            fingerRatios = if (ok) Poses.fingerRatios(hand!!) else emptyList(),
+            rollDeg = if (ok) Math.toDegrees(Poses.rollAngle(hand!!)) else 0.0,
+            armedMsLeft = (armedUntil - t).coerceAtLeast(0),
+            knobAccumDeg = Math.toDegrees(knobAccum),
+            swipeDx = dx,
+        )
+    }
+
+    private fun step(hand: List<P>?, t: Long) {
         if (hand == null || hand.size < 21) {
             pose = Pose.OTHER
             lastAngle = null

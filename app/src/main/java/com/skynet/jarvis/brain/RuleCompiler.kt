@@ -14,11 +14,14 @@ class RuleCompiler(
 ) {
     val available get() = llm.available
 
-    suspend fun compile(utterance: String): Rule? {
+    suspend fun compile(utterance: String): Rule? = compileRaw(utterance).second
+
+    /** Returns the model's raw output too — shown in Debug → Command lab. */
+    suspend fun compileRaw(utterance: String): Pair<String?, Rule?> {
         val prompt = Prompts.compile(utterance, memory.summary(), places.names().ifEmpty { "(none)" })
-        val raw = llm.generate(prompt) ?: return null
+        val raw = llm.generate(prompt) ?: return null to null
         Log.d("Skynet", "LLM rule: $raw")
-        return parse(raw)
+        return raw to parse(raw)
     }
 
     companion object {

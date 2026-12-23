@@ -96,6 +96,17 @@ Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone servic
 boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
 wait for the beep, and speak.
 
+## Debug mode
+
+The **Debug** tab lets you test each part on its own. Dry run is on by default, so nothing is actually performed:
+
+- **Gestures**: live front-camera preview with the 21-point hand skeleton drawn on top. It shows the detected pose, finger extension ratios against their thresholds, wrist roll, knob angle, swipe distance, armed timer and the current app, plus what each gesture *would* do in that app.
+- **Command**: type or speak a command. Shows which path handled it (instant parser or Gemma), the compiled rule JSON, the raw LLM output and the timing. You can then run it for real.
+- **Voice**: wake word state, a simulated "Convict", and TTS tests in English and Hindi.
+- **Senses**: accessibility and foreground app status, test Back and swipe, and fake WhatsApp, call-ended and place-entered events so you can watch your rules fire.
+- **SMS parser**: paste a bank SMS and see the amount, merchant and category it reads.
+- **Log**: a live, filterable feed of EVENT / RULE / ACTION / GESTURE / VOICE / BRAIN / NET.
+
 ## Model choices (all free, all on-device)
 
 | Job | Model | Size | Notes |
@@ -158,7 +169,8 @@ app/src/main/java/com/skynet/jarvis/
   gestures/  GestureEngine (pure, tested), HandTracker (CameraX+MediaPipe), GestureActions, GestureService
   models/    ModelManager (download/import/install), ModelDownloadService (background + progress)
   net/       Net (the only network gateway), NetPolicy (allowlist), NetLog (internet log + traffic audit)
-  ui/        MainActivity (setup + control panel)
+  ui/        MainActivity (shell + tabs), screens/ (Home, Rules, Money, Setup, Debug),
+             neo/ (NeoPOP-style toolkit: pop buttons, cards, meter, ranked bars), debug/ (landmark overlay)
 ```
 
 ## Tests

@@ -1,6 +1,7 @@
 package com.skynet.jarvis.net
 
 import android.util.Log
+import com.skynet.jarvis.core.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -126,11 +127,14 @@ class Net(private val log: NetLogDao) {
     private suspend fun record(
         method: String, url: URL, host: String, purpose: String,
         status: Int, bytesIn: Long, bytesOut: Long, started: Long, note: String?,
-    ) = log.insert(
-        NetLogEntry(
-            time = started, method = method, url = NetPolicy.redact(url.toString()), host = host,
-            purpose = purpose, status = status, bytesIn = bytesIn, bytesOutApprox = bytesOut,
-            durationMs = System.currentTimeMillis() - started, note = note,
+    ) {
+        DebugLog.log("NET", "$status $method $host ${note ?: ""}".trim())
+        log.insert(
+            NetLogEntry(
+                time = started, method = method, url = NetPolicy.redact(url.toString()), host = host,
+                purpose = purpose, status = status, bytesIn = bytesIn, bytesOutApprox = bytesOut,
+                durationMs = System.currentTimeMillis() - started, note = note,
+            )
         )
-    )
+    }
 }

@@ -24,6 +24,22 @@ import kotlin.coroutines.resume
 class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
     private val main = Handler(Looper.getMainLooper())
 
+    /** Human-readable reason the last listen returned nothing (for Debug). */
+    @Volatile var lastError: String? = null
+        private set
+
+    private fun errorName(code: Int) = when (code) {
+        SpeechRecognizer.ERROR_NO_MATCH -> "no match"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "no speech"
+        SpeechRecognizer.ERROR_AUDIO -> "audio error (mic busy?)"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "recognizer busy"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "microphone permission missing"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "language not supported"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "offline language pack not downloaded"
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "needs offline speech pack"
+        else -> "error $code"
+    }
+
     private fun create(): SpeechRecognizer =
         if (SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
@@ -49,6 +65,7 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
 
     suspend fun listenOnce(): String? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
+            lastError = null
             val sr = create()
             sr.setRecognitionListener(object : RecognitionListener {
                 private fun finish(text: String?) {
@@ -58,7 +75,8 @@ class SpeechInput(private val ctx: Context, private val prefs: Prefs) {
                 override fun onResults(results: Bundle?) =
                     finish(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
                 override fun onError(error: Int) {
-                    Log.d("Skynet", "speech error $error")
+                    lastError = errorName(error)
+                    Log.d("Skynet", "speech error $error ($lastError)")
                     finish(null)
                 }
                 override fun onReadyForSpeech(params: Bundle?) = Unit
