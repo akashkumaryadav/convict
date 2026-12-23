@@ -34,6 +34,7 @@ import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
 import com.skynet.jarvis.ui.neo.enterChildren
+import com.skynet.jarvis.ui.neo.Motion
 import com.skynet.jarvis.ui.screens.DebugScreen
 import com.skynet.jarvis.ui.screens.GesturesScreen
 import com.skynet.jarvis.ui.screens.HomeScreen
@@ -140,12 +141,18 @@ class MainActivity : ComponentActivity() {
             while (isActive) {
                 val on = JarvisService.running
                 val gest = GestureService.running
-                statusPill.text = when {
+                val label = when {
                     on && gest -> "●  LISTENING · ✋"
                     on -> "●  LISTENING"
                     gest -> "✋  GESTURES"
                     else -> "○  OFF"
                 }
+                // Only animate real changes: a quick settle-in, not a flash every poll.
+                if (statusPill.text.toString() != label && statusPill.text.isNotEmpty() && Motion.enabled(this@MainActivity)) {
+                    statusPill.scaleX = 0.92f; statusPill.scaleY = 0.92f; statusPill.alpha = 0.4f
+                    statusPill.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(Motion.MEDIUM).setInterpolator(Motion.EASE).start()
+                }
+                statusPill.text = label
                 statusPill.setTextColor(if (on || gest) Neo.BG else Neo.MUTED)
                 statusPill.background = Neo.box(if (on || gest) Neo.ACCENT else Neo.BG, if (on || gest) Neo.ACCENT else Neo.STROKE, 1, this@MainActivity)
                 delay(800)
@@ -247,7 +254,17 @@ class MainActivity : ComponentActivity() {
         current = screen
         currentIndex = index
         tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.FAINT) }
-        tabBars.forEachIndexed { i, b -> b.setBackgroundColor(if (i == index) Neo.ACCENT else android.graphics.Color.TRANSPARENT) }
+        tabBars.forEachIndexed { i, b ->
+            val selected = i == index
+            val wasSelected = (b.tag as? Boolean) == true
+            b.tag = selected
+            b.setBackgroundColor(if (selected) Neo.ACCENT else android.graphics.Color.TRANSPARENT)
+            // The lime underline grows from its centre on the newly selected tab.
+            if (selected && !wasSelected && Motion.enabled(this)) {
+                b.scaleX = 0f
+                b.animate().scaleX(1f).setDuration(Motion.MEDIUM).setInterpolator(Motion.EASE).start()
+            }
+        }
 
         container.removeAllViews()
         val column = LinearLayout(this).apply {
