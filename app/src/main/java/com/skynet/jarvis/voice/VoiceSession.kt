@@ -83,7 +83,7 @@ class VoiceSession(
                     // With a video playing, the mic can pick up its dialogue. In a follow-up (no wake
                     // word), only act on things the instant grammar understands; anything else is
                     // treated as background speech and ends the conversation quietly.
-                    if (mediaWasPlaying && FastParser.parse(heard) == null) {
+                    if (mediaWasPlaying && FastParser.parse(heard) == null && com.skynet.jarvis.rules.Routines.match(heard) == null) {
                         DebugLog.log("VOICE", "conversation closed: ignored background speech \"$heard\"")
                         closeCue()
                         return
@@ -199,6 +199,9 @@ class VoiceSession(
         fun fastUnderstood(partial: String): Boolean {
             if (FastParser.endsWithConnector(partial)) return false
             val rule = FastParser.parse(partial) ?: return false
+            // Defining a routine ("when I say movie night, … turn on dnd") or any scheduled rule waits
+            // for the whole sentence — only immediate commands may commit early.
+            if (rule.trigger !is com.skynet.jarvis.rules.Trigger.Now) return false
             return rule.actions.isNotEmpty() && rule.actions.all { isTerminal(it) }
         }
 
