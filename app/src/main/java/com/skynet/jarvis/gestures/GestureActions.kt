@@ -1,92 +1,198 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.gestures
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.view.KeyEvent
+import android.widget.Toast
 import com.skynet.jarvis.actions.JarvisAccessibilityService
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
+import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.core.PendingActions
 import kotlinx.coroutines.launch
 
-/** What a gesture will do, before doing it — lets Debug mode show it without performing (dry run). */
-data class GesturePlan(val description: String, val run: () -> Unit)
+/**
+ * What a gesture will do, before doing it — lets Debug mode show it without performing (dry run).
+ * @param scope where the mapping came from (this app / global / default)
+ */
+data class GesturePlan(
+    val description: String,
+    val target: GestureTarget? = null,
+    val scope: MapScope? = null,
+    val drivesOtherApp: Boolean = false,
+    val run: () -> Unit,
+)
 
 /**
- * What each gesture does, depending on the app in front.
- * Convention: hand moves LEFT = "next / forward", hand moves RIGHT = "back / previous".
- * Edit the package sets below to taste.
+ * Turns recognised gestures into actions using the user's [GestureMap]: per-app override → global →
+ * built-in default. Call [perform]/[plan] on the main thread; everything here is in-memory and
+ * non-blocking (commands run on the app scope).
+ *
+ * Convention for the smart targets: hand moves LEFT = "next / forward", RIGHT = "back / previous".
  */
-class GestureActions(private val ctx: Context) {
+class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit = {}) {
+    private val app = ctx.applicationContext
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val vibrator = ctx.getSystemService(VibratorManager::class.java).defaultVibrator
+    private val main = Handler(Looper.getMainLooper())
+    private val lastCommandAt = HashMap<String, Long>()
 
-    private val verticalFeeds = setOf(
-        "com.google.android.youtube", "com.instagram.android", "com.zhiliaoapp.musically",
-        "in.mohalla.video", "com.eterno.shortvideos", "com.facebook.katana", "com.snapchat.android",
-    )
-    private val musicApps = setOf(
-        "com.spotify.music", "com.google.android.apps.youtube.music", "com.jio.media.jiobeats",
-        "com.bsbportal.music", "com.gaana", "com.amazon.mp3", "com.apple.android.music",
-    )
-    private val pagers = setOf(
-        "com.sec.android.gallery3d", "com.google.android.apps.photos", "com.adobe.reader",
-        "com.google.android.apps.docs", "com.amazon.kindle", "com.samsung.android.app.notes",
-        "com.microsoft.office.officehubrow", "com.google.android.apps.books",
-    )
+    init { GestureMap.load(ctx) }
 
     fun foregroundApp(): String = JarvisAccessibilityService.instance?.foregroundPackage?.ifBlank { null } ?: "unknown"
 
-    fun perform(g: Gesture) {
-        val plan = plan(g)
-        DebugLog.log("GESTURE", "$g in ${foregroundApp()} → ${plan.description}")
+    private fun scopePkg(pkg: String): String? = pkg.takeIf { it != "unknown" && it.isNotBlank() }
+
+    fun perform(g: Gesture, pkg: String = foregroundApp()) {
+        val plan = plan(g, pkg)
+        val name = g.kind?.label ?: "Armed"
+        DebugLog.log("GESTURE", "$name in $pkg → ${plan.description}${plan.scope?.let { " [${it.name.lowercase()}]" } ?: ""}")
+        if (plan.drivesOtherApp) {
+            Audit.record(Category.ACCESSIBILITY, "Gesture: $name → ${plan.description}", pkg, source = "GestureActions", dedupeMs = 1_500)
+        }
         plan.run()
     }
 
-    fun plan(g: Gesture): GesturePlan = when (g) {
-        is Gesture.Knob -> GesturePlan(if (g.step > 0) "Volume up" else "Volume down") {
-            audio.adjustSuggestedStreamVolume(
-                if (g.step > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
-                AudioManager.USE_DEFAULT_STREAM_TYPE,
-                AudioManager.FLAG_SHOW_UI,
-            )
+    fun plan(g: Gesture, pkg: String = foregroundApp()): GesturePlan {
+        val kind = g.kind ?: return GesturePlan("Armed (short buzz)") { buzz(30) }
+        return plan(kind, pkg)
+    }
+
+    fun plan(kind: GestureKind, pkg: String = foregroundApp()): GesturePlan {
+        val r = GestureMap.resolve(kind, scopePkg(pkg))
+        return planFor(r.target, pkg).copy(target = r.target, scope = r.scope)
+    }
+
+    /** The plan for one target in one app, ignoring the map (the editor's "Test"). */
+    fun planFor(t: GestureTarget, pkg: String = foregroundApp()): GesturePlan {
+        val a11y = JarvisAccessibilityService.instance
+        if (t.type.screen && t.type != TargetType.COMMAND && a11y == null) {
+            return GesturePlan("${t.label} — needs Accessibility for Skynet (off)") {}
         }
-        is Gesture.Swipe -> swipePlan(g.dir)
-        Gesture.Armed -> GesturePlan("Armed (short buzz)") { buzz(30) }
-        Gesture.ThumbsUp -> GesturePlan("Confirm latest pending action") {
-            buzz(60)
-            PendingActions.takeLatest()?.let { job -> JarvisApp.graph.scope.launch { job() } }
-        }
-        Gesture.Exit -> GesturePlan("Exit gesture mode") {
-            buzz(120)
-            ctx.stopService(Intent(ctx, GestureService::class.java))
+        return when (t.type) {
+            TargetType.NONE -> GesturePlan("Nothing (not mapped)") {}
+            TargetType.SMART_NEXT -> smart(true, pkg, a11y!!)
+            TargetType.SMART_PREVIOUS -> smart(false, pkg, a11y!!)
+            TargetType.BACK -> screen("Back") { a11y!!.back() }
+            TargetType.HOME -> screen("Home") { a11y!!.home() }
+            TargetType.RECENTS -> screen("Recent apps") { a11y!!.recents() }
+            TargetType.NOTIFICATIONS -> screen("Notification shade") { a11y!!.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS) }
+            TargetType.QUICK_SETTINGS -> screen("Quick settings") { a11y!!.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS) }
+            TargetType.SCROLL_DOWN -> screen("Scroll down (swipe screen up)") { a11y!!.swipe(0.5f, 0.75f, 0.5f, 0.25f) }
+            TargetType.SCROLL_UP -> screen("Scroll up (swipe screen down)") { a11y!!.swipe(0.5f, 0.25f, 0.5f, 0.75f) }
+            TargetType.SWIPE_SCREEN_LEFT -> screen("Swipe screen left") { a11y!!.swipe(0.85f, 0.5f, 0.15f, 0.5f) }
+            TargetType.SWIPE_SCREEN_RIGHT -> screen("Swipe screen right") { a11y!!.swipe(0.15f, 0.5f, 0.85f, 0.5f) }
+            TargetType.SCREENSHOT -> screen("Screenshot", buzzMs = 40) { a11y!!.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }
+            TargetType.LOCK_SCREEN -> screen("Lock screen", buzzMs = 60) { a11y!!.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN) }
+            TargetType.VOLUME_UP -> GesturePlan("Volume up") { volume(AudioManager.ADJUST_RAISE) }
+            TargetType.VOLUME_DOWN -> GesturePlan("Volume down") { volume(AudioManager.ADJUST_LOWER) }
+            TargetType.MUTE_TOGGLE -> GesturePlan("Mute / unmute") { volume(AudioManager.ADJUST_TOGGLE_MUTE); buzz(30) }
+            TargetType.MEDIA_PLAY_PAUSE -> GesturePlan("Play / pause media") { mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); buzz(25) }
+            TargetType.MEDIA_NEXT -> GesturePlan("Next track") { mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT); buzz(20) }
+            TargetType.MEDIA_PREVIOUS -> GesturePlan("Previous track") { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS); buzz(20) }
+            TargetType.CONFIRM_PENDING -> GesturePlan("Confirm latest pending action") {
+                buzz(60)
+                val job = PendingActions.takeLatest()
+                if (job == null) DebugLog.log("GESTURE", "confirm: nothing pending")
+                else JarvisApp.graph.scope.launch { job() }
+            }
+            TargetType.CANCEL_PENDING -> GesturePlan("Cancel latest pending action") {
+                vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 20, 70, 20), -1))
+                DebugLog.log("GESTURE", if (PendingActions.takeLatest() != null) "pending action cancelled" else "cancel: nothing pending")
+            }
+            TargetType.DISARM -> GesturePlan("Disarm (hold open palm to re-arm)") { onDisarm(); buzz(15) }
+            TargetType.STOP_GESTURES -> GesturePlan("Exit gesture mode") {
+                buzz(120)
+                ctx.stopService(Intent(ctx, GestureService::class.java))
+            }
+            TargetType.COMMAND -> commandPlan(t.command.orEmpty())
         }
     }
 
-    private fun swipePlan(dir: Dir): GesturePlan {
-        val a11y = JarvisAccessibilityService.instance
-            ?: return GesturePlan("Nothing — turn on Accessibility for Skynet") {}
-        val next = dir == Dir.LEFT
-        val pkg = a11y.foregroundPackage
-        return when (pkg) {
-            in musicApps -> GesturePlan(if (next) "Next track" else "Previous track") {
-                mediaKey(if (next) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS); buzz(20)
+    private fun screen(desc: String, buzzMs: Long = 20, block: () -> Unit) =
+        GesturePlan(desc, drivesOtherApp = true) { block(); buzz(buzzMs) }
+
+    private fun smart(next: Boolean, pkg: String, a11y: JarvisAccessibilityService): GesturePlan = when (pkg) {
+        in musicApps -> GesturePlan(if (next) "Next track" else "Previous track") {
+            mediaKey(if (next) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS); buzz(20)
+        }
+        in verticalFeeds -> screen(if (next) "Next video (swipe up)" else "Previous video (swipe down)") {
+            if (next) a11y.swipe(0.5f, 0.75f, 0.5f, 0.25f) else a11y.swipe(0.5f, 0.25f, 0.5f, 0.75f)
+        }
+        in pagers -> screen(if (next) "Next page / photo" else "Previous page / photo") {
+            if (next) a11y.swipe(0.85f, 0.5f, 0.15f, 0.5f) else a11y.swipe(0.15f, 0.5f, 0.85f, 0.5f)
+        }
+        else -> screen(if (next) "Swipe screen left (next)" else "Back") {
+            if (next) a11y.swipe(0.85f, 0.5f, 0.15f, 0.5f) else a11y.back()
+        }
+    }
+
+    private fun commandPlan(text: String): GesturePlan {
+        if (text.isBlank()) return GesturePlan("Command (empty — edit the mapping)") {}
+        val known = GestureCommands.cached(text)
+        val desc = when {
+            known == null -> "Run “$text”"
+            GestureCommands.outbound(known) -> "Ask first: ${known.description ?: text}"
+            else -> known.description ?: "Run “$text”"
+        }
+        return GesturePlan(desc, drivesOtherApp = true) { runCommand(text) }
+    }
+
+    /**
+     * Runs a phrase through the normal pipeline. Anything outbound (messages, calls, payments,
+     * automations) is never run silently: it becomes a pending action with a "Yes" notification,
+     * also confirmable with a 👍 gesture.
+     */
+    private fun runCommand(text: String) {
+        val now = SystemClock.uptimeMillis()
+        val k = text.lowercase()
+        if (now - (lastCommandAt[k] ?: 0L) < COMMAND_DEBOUNCE_MS) return // knob steps / repeats don't spam
+        lastCommandAt[k] = now
+        buzz(25)
+        val graph = JarvisApp.graph
+        graph.scope.launch {
+            val a = runCatching { GestureCommands.analyze(text) }.getOrElse {
+                DebugLog.log("GESTURE", "command \"$text\" failed: ${it.message}"); return@launch
             }
-            in verticalFeeds -> GesturePlan(if (next) "Next video (swipe up)" else "Previous video (swipe down)") {
-                if (next) a11y.swipe(0.5f, 0.75f, 0.5f, 0.25f) else a11y.swipe(0.5f, 0.25f, 0.5f, 0.75f); buzz(20)
+            val rule = a.rule
+            if (rule == null) {
+                DebugLog.log("GESTURE", "command \"$text\" not understood (${a.source})")
+                toast("Gesture command not understood: “$text”")
+                return@launch
             }
-            in pagers -> GesturePlan(if (next) "Next page / photo" else "Previous page / photo") {
-                if (next) a11y.swipe(0.85f, 0.5f, 0.15f, 0.5f) else a11y.swipe(0.15f, 0.5f, 0.85f, 0.5f); buzz(20)
-            }
-            else -> GesturePlan(if (next) "Swipe screen left (next)" else "Back") {
-                if (next) a11y.swipe(0.85f, 0.5f, 0.15f, 0.5f) else a11y.back(); buzz(20)
+            val what = a.description ?: text
+            if (GestureCommands.outbound(a)) {
+                val id = PendingActions.add {
+                    val reply = graph.router.execute(rule, a.lang)
+                    DebugLog.log("GESTURE", "confirmed command \"$text\" → $reply")
+                }
+                Notifications.actionable(app, "Gesture asks: $what. Shall I? (👍 also confirms)", "Yes, do it", id)
+                DebugLog.log("GESTURE", "command \"$text\" is outbound → waiting for confirmation")
+            } else {
+                val reply = runCatching { graph.router.execute(rule, a.lang) }.getOrElse { "Failed: ${it.message}" }
+                DebugLog.log("GESTURE", "command \"$text\" → $reply (${a.source})")
             }
         }
     }
+
+    private fun toast(t: String) = main.post { Toast.makeText(app, t, Toast.LENGTH_SHORT).show() }
+
+    private fun volume(direction: Int) = audio.adjustSuggestedStreamVolume(
+        direction, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI,
+    )
 
     private fun mediaKey(code: Int) {
         val t = SystemClock.uptimeMillis()
@@ -95,4 +201,22 @@ class GestureActions(private val ctx: Context) {
     }
 
     private fun buzz(ms: Long) = vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+
+    companion object {
+        private const val COMMAND_DEBOUNCE_MS = 1_000L
+
+        val verticalFeeds = setOf(
+            "com.google.android.youtube", "com.instagram.android", "com.zhiliaoapp.musically",
+            "in.mohalla.video", "com.eterno.shortvideos", "com.facebook.katana", "com.snapchat.android",
+        )
+        val musicApps = setOf(
+            "com.spotify.music", "com.google.android.apps.youtube.music", "com.jio.media.jiobeats",
+            "com.bsbportal.music", "com.gaana", "com.amazon.mp3", "com.apple.android.music",
+        )
+        val pagers = setOf(
+            "com.sec.android.gallery3d", "com.google.android.apps.photos", "com.adobe.reader",
+            "com.google.android.apps.docs", "com.amazon.kindle", "com.samsung.android.app.notes",
+            "com.microsoft.office.officehubrow", "com.google.android.apps.books",
+        )
+    }
 }

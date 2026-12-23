@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.models
 
 import android.content.Context
@@ -30,7 +34,10 @@ data class ModelOption(
     val approxBytes: Long,
     val gated: Boolean,       // needs Hugging Face login + license acceptance
     val pageUrl: String? = null,
-)
+) {
+    /** Consent key: the download only runs while you've allowed exactly this purpose. */
+    val purpose get() = "download: $label"
+}
 
 object ModelCatalog {
     private const val GB = 1_000_000_000L
@@ -116,7 +123,7 @@ class ModelManager(
                 throw IOException("Not enough space: need ~${needed / 1_000_000} MB, have ${free / 1_000_000} MB free.")
             }
             set(opt.kind, ModelState.Downloading(opt.label, part.takeIf { it.exists() }?.length() ?: 0, opt.approxBytes))
-            net.download(opt.url, part, "download: ${opt.label}", prefs.hfToken.ifBlank { null }) { done, total ->
+            net.download(opt.url, part, opt.purpose, prefs.hfToken.ifBlank { null }) { done, total ->
                 set(opt.kind, ModelState.Downloading(opt.label, done, if (total > 0) total else opt.approxBytes))
             }
             install(opt.kind, part, opt.label)

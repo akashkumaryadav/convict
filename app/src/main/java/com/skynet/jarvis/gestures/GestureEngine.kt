@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.gestures
 
 import kotlin.math.PI
@@ -15,27 +19,113 @@ sealed interface Gesture {
     data class Swipe(val dir: Dir) : Gesture
     data object Armed : Gesture
     data object ThumbsUp : Gesture
+    data object ThumbsDown : Gesture
+    /** Thumb tip taps the index tip (other fingers relaxed). */
+    data object Pinch : Gesture
+    /** Index finger only. */
+    data object Point : Gesture
+    /** Index + middle (V / peace sign). */
+    data object Victory : Gesture
+    /** Fist held. */
     data object Exit : Gesture
 }
 
-enum class Dir { LEFT, RIGHT }
-enum class Pose { OPEN, FIST, CLAW, THUMBS_UP, OTHER }
+enum class Dir { LEFT, RIGHT, UP, DOWN }
+enum class Pose { OPEN, FIST, CLAW, THUMBS_UP, THUMBS_DOWN, PINCH, POINT, V_SIGN, OTHER }
+
+/**
+ * The mappable gestures — the keys of [GestureMapping]. [Gesture.Armed] is not mappable: it is the
+ * safety catch that makes every armed-only gesture deliberate.
+ */
+enum class GestureKind(val label: String, val emoji: String, val how: String, val needsArm: Boolean) {
+    SWIPE_LEFT("Swipe left", "👈", "Open palm, move your hand left", true),
+    SWIPE_RIGHT("Swipe right", "👉", "Open palm, move your hand right", true),
+    SWIPE_UP("Swipe up", "👆", "Open palm, move your hand up", true),
+    SWIPE_DOWN("Swipe down", "👇", "Open palm, move your hand down", true),
+    KNOB_CW("Knob clockwise", "↻", "Claw (grip a knob), twist clockwise — repeats per step", true),
+    KNOB_CCW("Knob anticlockwise", "↺", "Claw (grip a knob), twist anticlockwise — repeats per step", true),
+    PINCH("Pinch", "🤏", "Tap thumb tip to index tip, other fingers relaxed", true),
+    POINT("Point", "☝", "Index finger only, hold briefly", true),
+    V_SIGN("V sign", "✌", "Index + middle up, hold briefly", true),
+    THUMBS_UP("Thumbs up", "👍", "Hold — works without arming", false),
+    THUMBS_DOWN("Thumbs down", "👎", "Hold — works without arming", false),
+    FIST("Fist", "✊", "Hold — works without arming", false);
+
+    companion object {
+        /** The gesture a held pose would produce (Debug's "would run" readout). */
+        fun forPose(p: Pose): GestureKind? = when (p) {
+            Pose.FIST -> FIST
+            Pose.THUMBS_UP -> THUMBS_UP
+            Pose.THUMBS_DOWN -> THUMBS_DOWN
+            Pose.PINCH -> PINCH
+            Pose.POINT -> POINT
+            Pose.V_SIGN -> V_SIGN
+            else -> null
+        }
+    }
+}
+
+/** Mapping key for a recognised gesture; null for [Gesture.Armed]. */
+val Gesture.kind: GestureKind?
+    get() = when (this) {
+        is Gesture.Knob -> if (step > 0) GestureKind.KNOB_CW else GestureKind.KNOB_CCW
+        is Gesture.Swipe -> when (dir) {
+            Dir.LEFT -> GestureKind.SWIPE_LEFT
+            Dir.RIGHT -> GestureKind.SWIPE_RIGHT
+            Dir.UP -> GestureKind.SWIPE_UP
+            Dir.DOWN -> GestureKind.SWIPE_DOWN
+        }
+        Gesture.Armed -> null
+        Gesture.ThumbsUp -> GestureKind.THUMBS_UP
+        Gesture.ThumbsDown -> GestureKind.THUMBS_DOWN
+        Gesture.Pinch -> GestureKind.PINCH
+        Gesture.Point -> GestureKind.POINT
+        Gesture.Victory -> GestureKind.V_SIGN
+        Gesture.Exit -> GestureKind.FIST
+    }
 
 data class GestureConfig(
     val armHoldMs: Long = 400,        // hold an open palm this long to arm
+    val armMaxDrift: Float = 0.12f,   // …while the wrist stays within this (raising your hand doesn't arm)
     val armedWindowMs: Long = 5000,   // stays armed this long after the last gesture
     val knobStepDeg: Double = 15.0,   // degrees of wrist twist per volume step
     val swipeMinDx: Float = 0.22f,    // fraction of frame width
     val swipeMaxDy: Float = 0.15f,
+    val verticalSwipes: Boolean = true,
+    val swipeMinDy: Float = 0.20f,    // fraction of frame height (frame is 3:4 portrait)
+    val swipeMaxDx: Float = 0.15f,
     val swipeWindowMs: Long = 350,
     val swipeCooldownMs: Long = 700,
+    val swipeArmGuardMs: Long = 150,  // ignore motion right after arming
     val exitHoldMs: Long = 1200,      // hold a fist this long to leave gesture mode
     val thumbsHoldMs: Long = 500,
+    val pinchHoldMs: Long = 120,      // fingers touching this long = one tap (release to tap again)
+    val pinchRatio: Float = 0.25f,    // thumb tip ↔ index tip closer than this × palm size = touching
+    val pointHoldMs: Long = 450,
+    val vSignHoldMs: Long = 450,
+    /** Point / V / pinch only count while armed (keeps everyday hand movement from triggering). */
+    val requireArmForPoses: Boolean = true,
     /** true for raw front-camera frames (the camera sees you mirrored). Flip if directions feel reversed. */
     val mirrored: Boolean = true,
     val openRatio: Float = 1.65f,     // fingertip→wrist / knuckle→wrist above this = finger straight
     val curledRatio: Float = 1.25f,   // below this = finger fully curled
-)
+) {
+    companion object {
+        /** 0 = strict (fewer accidents), 1 = normal, 2 = relaxed (snappier, easier to trigger). */
+        fun forSensitivity(level: Int, mirrored: Boolean): GestureConfig = when (level) {
+            0 -> GestureConfig(
+                mirrored = mirrored, armHoldMs = 550, swipeMinDx = 0.28f, swipeMinDy = 0.26f,
+                pinchHoldMs = 180, pointHoldMs = 650, vSignHoldMs = 650, thumbsHoldMs = 700, exitHoldMs = 1500,
+            )
+            2 -> GestureConfig(
+                mirrored = mirrored, armHoldMs = 300, swipeMinDx = 0.17f, swipeMinDy = 0.16f, swipeMaxDy = 0.18f,
+                swipeMaxDx = 0.18f, pinchHoldMs = 80, pointHoldMs = 300, vSignHoldMs = 300, thumbsHoldMs = 380,
+                knobStepDeg = 12.0, swipeCooldownMs = 500,
+            )
+            else -> GestureConfig(mirrored = mirrored)
+        }
+    }
+}
 
 object Poses {
     private fun d(a: P, b: P): Float {
@@ -53,16 +143,25 @@ object Poses {
         if (h.size < 21) return Pose.OTHER
         val r = fingerRatios(h)
         val palm = d(h[0], h[9]).coerceAtLeast(1e-4f)
-        val extended = r.count { it > cfg.openRatio }
-        val curled = r.count { it < cfg.curledRatio }
+        val open = cfg.openRatio
+        val curl = cfg.curledRatio
+        val extended = r.count { it > open }
+        val curled = r.count { it < curl }
         val thumbAway = d(h[4], h[5]) > 0.55f * palm
         val thumbUp = h[4].y < h[3].y && h[3].y < h[2].y && (h[5].y - h[4].y) > 0.5f * palm
+        val thumbDown = h[4].y > h[3].y && h[3].y > h[2].y && (h[4].y - h[5].y) > 0.5f * palm
+        // Touching tips, with middle/ring/pinky NOT curled (rules out a fist, where the thumb lies on the index).
+        val pinch = d(h[4], h[8]) < cfg.pinchRatio * palm && r[1] >= curl && r[2] >= curl && r[3] >= curl
         return when {
+            pinch -> Pose.PINCH
             extended == 4 -> Pose.OPEN
             curled == 4 && thumbUp -> Pose.THUMBS_UP
+            curled == 4 && thumbDown -> Pose.THUMBS_DOWN
             curled == 4 -> Pose.FIST
+            r[0] > open && r[1] < curl && r[2] < curl && r[3] < curl -> Pose.POINT
+            r[0] > open && r[1] > open && r[2] < curl && r[3] < curl -> Pose.V_SIGN
             // Claw = every finger half-bent, thumb apart (like gripping a knob).
-            r.all { it >= cfg.curledRatio && it <= cfg.openRatio + 0.1f } && thumbAway -> Pose.CLAW
+            r.all { it >= curl && it <= open + 0.1f } && thumbAway -> Pose.CLAW
             else -> Pose.OTHER
         }
     }
@@ -71,15 +170,6 @@ object Poses {
     fun rollAngle(h: List<P>): Double = atan2((h[17].y - h[5].y).toDouble(), (h[17].x - h[5].x).toDouble())
 }
 
-/**
- * Frame-by-frame state machine. Pure Kotlin (no Android) so it can be unit-tested.
- *
- *   open palm (hold)  → ARMED (buzz)
- *   claw + twist      → Knob(+1/-1) per [GestureConfig.knobStepDeg]
- *   open palm + swipe → Swipe(LEFT/RIGHT)
- *   👍 (hold)         → ThumbsUp (confirms a pending action)
- *   fist (hold)       → Exit
- */
 /** What the engine "sees" on each frame — shown live in Debug → Gestures. */
 data class GestureDiag(
     val handVisible: Boolean,
@@ -90,8 +180,20 @@ data class GestureDiag(
     val armedMsLeft: Long,
     val knobAccumDeg: Double,
     val swipeDx: Float,
+    val swipeDy: Float = 0f,
 )
 
+/**
+ * Frame-by-frame state machine. Pure Kotlin (no Android, no allocation-heavy work, no I/O) so it
+ * can be unit-tested and runs in well under a millisecond on the camera thread.
+ *
+ *   open palm (hold, still) → ARMED (buzz)
+ *   claw + twist            → Knob(+1/-1) per [GestureConfig.knobStepDeg]          (armed)
+ *   open palm + swipe       → Swipe(LEFT/RIGHT/UP/DOWN)                             (armed)
+ *   pinch tap / ☝ / ✌      → Pinch / Point / Victory                               (armed)
+ *   👍 / 👎 (hold)          → ThumbsUp / ThumbsDown                                 (any time)
+ *   fist (hold)             → Exit                                                  (any time)
+ */
 class GestureEngine(
     private val cfg: GestureConfig = GestureConfig(),
     private val onDiag: ((GestureDiag) -> Unit)? = null,
@@ -100,13 +202,20 @@ class GestureEngine(
     private var pose = Pose.OTHER
     private var poseSince = 0L
     private var poseFired = false
+    private var poseAnchor: P? = null
     private var armedUntil = 0L
+    private var armedAt = 0L
 
     private var lastAngle: Double? = null
     private var knobAccum = 0.0
 
     private val track = ArrayDeque<Pair<Long, P>>()
     private var lastSwipe = 0L
+
+    @Volatile private var disarmRequested = false
+
+    /** Thread-safe: drops the armed state on the next frame (a mapped "Disarm" target calls this). */
+    fun disarm() { disarmRequested = true }
 
     fun onFrame(hand: List<P>?, t: Long) {
         step(hand, t)
@@ -115,7 +224,7 @@ class GestureEngine(
 
     private fun diag(hand: List<P>?, t: Long): GestureDiag {
         val ok = hand != null && hand.size >= 21
-        val dx = if (track.size >= 2) track.last().second.x - track.first().second.x else 0f
+        val two = track.size >= 2
         return GestureDiag(
             handVisible = ok,
             pose = if (ok) pose else Pose.OTHER,
@@ -124,11 +233,25 @@ class GestureEngine(
             rollDeg = if (ok) Math.toDegrees(Poses.rollAngle(hand!!)) else 0.0,
             armedMsLeft = (armedUntil - t).coerceAtLeast(0),
             knobAccumDeg = Math.toDegrees(knobAccum),
-            swipeDx = dx,
+            swipeDx = if (two) track.last().second.x - track.first().second.x else 0f,
+            swipeDy = if (two) track.last().second.y - track.first().second.y else 0f,
         )
     }
 
+    private fun fire(g: Gesture, t: Long, keepArmed: Boolean) {
+        poseFired = true
+        if (keepArmed) armedUntil = t + cfg.armedWindowMs
+        emit(g)
+    }
+
     private fun step(hand: List<P>?, t: Long) {
+        if (disarmRequested) {
+            disarmRequested = false
+            armedUntil = 0
+            poseSince = t // an open palm must be held again to re-arm
+            poseFired = false
+            track.clear()
+        }
         if (hand == null || hand.size < 21) {
             pose = Pose.OTHER
             lastAngle = null
@@ -136,24 +259,43 @@ class GestureEngine(
             return
         }
         val p = Poses.classify(hand, cfg)
+        val wrist = hand[0]
         if (p != pose) {
             pose = p
             poseSince = t
             poseFired = false
+            poseAnchor = wrist
         }
-        val held = t - poseSince
         val armed = t < armedUntil
 
+        // Arming needs a still palm: re-anchor the hold timer if the wrist drifts (raising your hand).
+        if (p == Pose.OPEN && !armed) {
+            val a = poseAnchor
+            if (a == null || abs(wrist.x - a.x) > cfg.armMaxDrift || abs(wrist.y - a.y) > cfg.armMaxDrift) {
+                poseAnchor = wrist
+                poseSince = t
+            }
+        }
+        val held = t - poseSince
+
         // Deliberate hold-poses work any time.
-        when {
-            p == Pose.FIST && held >= cfg.exitHoldMs && !poseFired -> { poseFired = true; emit(Gesture.Exit); return }
-            p == Pose.THUMBS_UP && held >= cfg.thumbsHoldMs && !poseFired -> { poseFired = true; emit(Gesture.ThumbsUp); return }
+        if (!poseFired) when {
+            p == Pose.FIST && held >= cfg.exitHoldMs -> { fire(Gesture.Exit, t, false); return }
+            p == Pose.THUMBS_UP && held >= cfg.thumbsHoldMs -> { fire(Gesture.ThumbsUp, t, armed); return }
+            p == Pose.THUMBS_DOWN && held >= cfg.thumbsHoldMs -> { fire(Gesture.ThumbsDown, t, armed); return }
             p == Pose.OPEN && !armed && held >= cfg.armHoldMs -> {
                 armedUntil = t + cfg.armedWindowMs
+                armedAt = t
                 track.clear()
                 emit(Gesture.Armed)
                 return
             }
+        }
+        val posesOk = armed || !cfg.requireArmForPoses
+        if (posesOk && !poseFired) when {
+            p == Pose.PINCH && held >= cfg.pinchHoldMs -> { fire(Gesture.Pinch, t, true); return }
+            p == Pose.POINT && held >= cfg.pointHoldMs -> { fire(Gesture.Point, t, true); return }
+            p == Pose.V_SIGN && held >= cfg.vSignHoldMs -> { fire(Gesture.Victory, t, true); return }
         }
         if (!armed) return
 
@@ -179,20 +321,29 @@ class GestureEngine(
             knobAccum = 0.0
         }
 
-        // Swipe: fast horizontal move with an open palm.
-        if (p == Pose.OPEN) {
-            val wrist = hand[0]
+        // Swipe: fast move with an open palm.
+        if (p == Pose.OPEN && t - armedAt >= cfg.swipeArmGuardMs) {
             track.addLast(t to wrist)
             while (track.isNotEmpty() && t - track.first().first > cfg.swipeWindowMs) track.removeFirst()
             val start = track.first().second
             val dx = wrist.x - start.x
             val dy = wrist.y - start.y
-            if (abs(dx) >= cfg.swipeMinDx && abs(dy) <= cfg.swipeMaxDy && t - lastSwipe > cfg.swipeCooldownMs) {
-                val userRight = if (cfg.mirrored) dx < 0 else dx > 0
-                emit(Gesture.Swipe(if (userRight) Dir.RIGHT else Dir.LEFT))
-                lastSwipe = t
-                track.clear()
-                armedUntil = t + cfg.armedWindowMs
+            if (t - lastSwipe > cfg.swipeCooldownMs) {
+                val dir = when {
+                    abs(dx) >= cfg.swipeMinDx && abs(dy) <= cfg.swipeMaxDy -> {
+                        val userRight = if (cfg.mirrored) dx < 0 else dx > 0
+                        if (userRight) Dir.RIGHT else Dir.LEFT
+                    }
+                    cfg.verticalSwipes && abs(dy) >= cfg.swipeMinDy && abs(dx) <= cfg.swipeMaxDx ->
+                        if (dy < 0) Dir.UP else Dir.DOWN // image y grows downward; mirroring doesn't flip y
+                    else -> null
+                }
+                if (dir != null) {
+                    emit(Gesture.Swipe(dir))
+                    lastSwipe = t
+                    track.clear()
+                    armedUntil = t + cfg.armedWindowMs
+                }
             }
         } else {
             track.clear()

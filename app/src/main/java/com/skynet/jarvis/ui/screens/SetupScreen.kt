@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui.screens
 
 import android.Manifest
@@ -8,7 +12,15 @@ import android.provider.Settings
 import android.text.InputType
 import android.widget.LinearLayout
 import androidx.core.app.NotificationManagerCompat
+import com.skynet.jarvis.BuildConfig
 import com.skynet.jarvis.actions.JarvisAccessibilityService
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.AuditEntry
+import com.skynet.jarvis.audit.Category
+import com.skynet.jarvis.audit.Severity
+import com.skynet.jarvis.core.Author
+import com.skynet.jarvis.net.NetConsent
+import kotlinx.coroutines.Job
 import com.skynet.jarvis.models.ModelCatalog
 import com.skynet.jarvis.models.ModelDownloadService
 import com.skynet.jarvis.models.ModelKind
@@ -28,6 +40,7 @@ import com.skynet.jarvis.ui.neo.label
 import com.skynet.jarvis.ui.neo.mono
 import com.skynet.jarvis.ui.neo.muted
 import com.skynet.jarvis.ui.neo.pop
+import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
 import com.skynet.jarvis.voice.SpeechInput
 import kotlinx.coroutines.launch
@@ -54,7 +67,9 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         peopleCard(root)
         placesCard(root)
         preferencesCard(root)
+        accessLogCard(root)
         privacyCard(root)
+        aboutCard(root)
     }
 
     override fun onShown() { if (::checklist.isInitialized) renderChecklist(); g.models.refresh() }
@@ -103,8 +118,12 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             host.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${host.packageName}")))
         }
         actionRow(null, "Offline speech packs", "English (India) + Hindi recognition", "Get") {
-            SpeechInput(host, g.prefs).downloadLanguagePacks()
-            host.toast("Requested — watch the notification shade")
+            host.confirm("Download speech packs?", "Android's speech service (not Skynet) downloads the English (India) and Hindi " +
+                "offline recognition packs from Google. Nothing about you is sent. After this, speech recognition runs offline.", "Allow") {
+                com.skynet.jarvis.audit.Audit.record(com.skynet.jarvis.audit.Category.NETWORK, "You allowed: offline speech pack download (by Android)")
+                SpeechInput(host, g.prefs).downloadLanguagePacks()
+                host.toast("Requested — watch the notification shade")
+            }
         }
     }
 
@@ -129,7 +148,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 status.actionRow(true, "Hands", "Built into the app", null)
             }
         }
-        pop("Download wake word · 36 MB", Style.PRIMARY, compact = true) { ModelDownloadService.start(host, ModelCatalog.wake) }
+        pop("Download wake word · 36 MB", Style.PRIMARY, compact = true) { host.downloadWithConsent(ModelCatalog.wake) }
         divider()
         muted("Gemma is free but license-gated: open the license page → accept → create a Read token → paste it.")
         val token = input(if (g.prefs.hfToken.isNotBlank()) "Token saved ✓ (paste to replace)" else "Hugging Face token (hf_…)",
@@ -141,12 +160,12 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         ModelCatalog.llms.forEach { opt ->
             text(opt.label, 14f, Neo.TEXT, Neo.medium, bottomDp = 6)
             actionRow(null, "~${"%.1f".format(opt.approxBytes / 1e9)} GB", "Accept license first", "License") { opt.pageUrl?.let(host::openUrl) }
-            pop("Download", Style.PRIMARY, compact = true, bottomDp = 18) { ModelDownloadService.start(host, opt) }
+            pop("Download", Style.PRIMARY, compact = true, bottomDp = 18) { host.downloadWithConsent(opt) }
         }
         val custom = input("…or paste any .task link")
         pop("Download custom", Style.SECONDARY, compact = true) {
             val u = custom.text.toString().trim()
-            if (u.startsWith("https://")) ModelDownloadService.start(host, ModelCatalog.custom(u)) else host.toast("Paste an https:// link")
+            if (u.startsWith("https://")) host.downloadWithConsent(ModelCatalog.custom(u)) else host.toast("Paste an https:// link")
         }
         pop("Import file from phone (.task / .zip)", Style.SECONDARY, compact = true) { host.pickModelFile() }
         pop("Pause downloads", Style.SECONDARY, compact = true, bottomDp = 0) { ModelDownloadService.cancelAll(host) }
@@ -161,13 +180,22 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             g.memory.all().forEach { list.actionRow(true, it.alias, "${it.displayName} · ${it.phone}", null) }
         }
         scope.launch { refresh() }
-        val alias = input("Nickname (boss, bhai…)")
-        val contact = input("Contact name as saved")
-        pop("Save", Style.LIGHT, compact = true, bottomDp = 0) {
-            scope.launch {
-                val c = g.memory.saveAlias(alias.text.toString(), contact.text.toString())
-                host.toast(c?.let { "${alias.text} → ${it.name}" } ?: "Contact not found")
-                if (c != null) { alias.setText(""); contact.setText(""); refresh() }
+        val alias = input("Nickname (mom, boss, bhai…)")
+        pop("Pick from contacts", Style.PRIMARY, compact = true) {
+            val nick = alias.text.toString().trim()
+            if (nick.isEmpty()) { host.toast("Type the nickname first"); return@pop }
+            host.pickContact { c ->
+                scope.launch { g.memory.saveAlias(nick, c); host.toast("$nick → ${c.name}"); alias.setText(""); refresh() }
+            }
+        }
+        val contact = input("…or type the contact name as saved")
+        pop("Save by name", Style.LIGHT, compact = true, bottomDp = 0) {
+            host.withPermissions(arrayOf(Manifest.permission.READ_CONTACTS)) {
+                scope.launch {
+                    val c = g.memory.saveAlias(alias.text.toString(), contact.text.toString())
+                    host.toast(c?.let { "${alias.text} → ${it.name}" } ?: "No contact matching “${contact.text}” with a phone number")
+                    if (c != null) { alias.setText(""); contact.setText(""); refresh() }
+                }
             }
         }
     }
@@ -207,7 +235,22 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         muted("On Android 14+ Skynet also auto-switches between both for Hinglish.")
         text("Gesture direction", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("Normal", "Flipped"), if (g.prefs.gestureMirrored) 0 else 1) { g.prefs.gestureMirrored = it == 0 }
-        muted("Flip if swipes or the volume knob feel reversed (restart gesture mode).", 0)
+        muted("Flip if swipes or the volume knob feel reversed (restart gesture mode).")
+        pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
+        text("Cloud speech fallback", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("Off — on-device only", "Allow Google cloud"), if (g.prefs.allowCloudSpeech) 1 else 0) { i ->
+            if (i == 1 && !g.prefs.allowCloudSpeech) {
+                host.confirm("Allow cloud speech?", "Only used if this phone's on-device recognizer is unavailable. " +
+                    "Your voice audio would then be sent to Google to be transcribed.", "Allow") {
+                    g.prefs.allowCloudSpeech = true
+                    Audit.record(Category.MICROPHONE, "You allowed cloud speech fallback")
+                }
+            } else if (i == 0 && g.prefs.allowCloudSpeech) {
+                g.prefs.allowCloudSpeech = false
+                Audit.record(Category.MICROPHONE, "Cloud speech fallback turned off")
+            }
+        }
+        muted("Off by default: your voice never leaves the phone.", 0)
     }
 
     private fun privacyCard(root: LinearLayout) = root.card {
@@ -233,6 +276,80 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 }
             }
         }
+        val grants = muted("")
+        fun showGrants() {
+            val a = NetConsent.active()
+            grants.text = if (a.isEmpty()) "Internet: locked. Nothing can go online until you approve a download."
+            else "Allowed right now: " + a.joinToString { it.purpose }
+        }
+        showGrants()
+        pop("Revoke all internet permissions", Style.SECONDARY, compact = true) { NetConsent.revokeAll(); showGrants() }
         pop("Clear log", Style.SECONDARY, compact = true, bottomDp = 0) { scope.launch { g.netLog.clear() } }
+    }
+
+    private fun accessLogCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
+        label("Privacy · Access log")
+        muted("Every time Skynet touches your data, by category. Android itself reports each access to this log, " +
+            "including access by libraries inside the app. Stored only on this phone, kept 90 days.")
+        val alarm = column()
+        val week = System.currentTimeMillis() - 7L * 24 * 3600_000
+        scope.launch {
+            Audit.dao().flaggedSince(week).collect { n ->
+                alarm.removeAllViews()
+                alarm.status(n == 0, if (n == 0) "Nothing suspicious in the last 7 days" else "$n suspicious or blocked event(s) in 7 days. See ⚠ Flagged")
+            }
+        }
+        val counts = text("", 12f, Neo.MUTED, Neo.mono)
+        scope.launch {
+            Audit.dao().counts(System.currentTimeMillis() - 24L * 3600_000).collect { list ->
+                val m = list.associate { it.category to it.n }
+                counts.text = "Last 24 h  " + Category.entries.filter { (m[it.name] ?: 0) > 0 }
+                    .joinToString("  ·  ") { "${it.label} ${m[it.name]}" }.ifEmpty { "no access" }
+            }
+        }
+        val cats = Category.entries.toList()
+        val list = column()
+        var job: Job? = null
+        fun show(i: Int) {
+            job?.cancel()
+            val flow = when (i) {
+                0 -> Audit.dao().observe(60)
+                1 -> Audit.dao().observeFlagged(60)
+                else -> Audit.dao().observe(cats[i - 2].name, 60)
+            }
+            job = scope.launch { flow.collect { entries -> renderAudit(list, entries) } }
+        }
+        chips(listOf("All", "⚠ Flagged") + cats.map { it.label }, 0) { show(it) }
+        show(0)
+        pop("Clear access log", Style.SECONDARY, compact = true, bottomDp = 0) { scope.launch { Audit.dao().clear() } }
+    }
+
+    private fun renderAudit(list: LinearLayout, entries: List<AuditEntry>) {
+        list.removeAllViews()
+        if (entries.isEmpty()) { list.muted("Nothing recorded."); return }
+        val fmt = SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault())
+        entries.forEach { e ->
+            val cat = runCatching { Category.valueOf(e.category) }.getOrDefault(Category.OTHER)
+            val (tag, color) = when (e.severity) {
+                Severity.BLOCKED.name -> "⛔ BLOCKED · " to Neo.CRIT
+                Severity.SUSPICIOUS.name -> "⚠ SUSPICIOUS · " to Neo.SERIOUS
+                else -> "" to Neo.MUTED
+            }
+            list.text("$tag${cat.label.uppercase()}  ·  ${fmt.format(Date(e.time))}", 10f, color, Neo.heading, tracking = 0.08f, bottomDp = 2)
+            list.text(e.what + (e.detail?.let { " — $it" } ?: ""), 13f, Neo.TEXT, bottomDp = if (e.source == null) 10 else 2)
+            e.source?.let { list.mono("by $it", 10) }
+        }
+    }
+
+    private fun aboutCard(root: LinearLayout) = root.card {
+        label("About")
+        text("Skynet ${BuildConfig.VERSION_NAME}", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
+        text("Created by ${Author.NAME}", 14f, Neo.TEXT, Neo.medium, bottomDp = 2)
+        muted(Author.COPYRIGHT + "\nSource: " + Author.SOURCE)
+        val sha = Author.signerSha256(host)
+        status(Author.isOfficialBuild(host),
+            if (Author.isOfficialBuild(host)) "Official build: signed with ${Author.NAME}'s key"
+            else "Not an official build: signed with a different key")
+        mono("Signing certificate SHA-256\n${Author.shortFingerprint(sha)}", 0)
     }
 }

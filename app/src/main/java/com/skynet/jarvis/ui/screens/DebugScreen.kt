@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui.screens
 
 import android.Manifest
@@ -19,6 +23,9 @@ import com.skynet.jarvis.gestures.GestureActions
 import com.skynet.jarvis.gestures.GestureConfig
 import com.skynet.jarvis.gestures.GestureDiag
 import com.skynet.jarvis.gestures.GestureEngine
+import com.skynet.jarvis.gestures.GestureKind
+import com.skynet.jarvis.gestures.MapScope
+import com.skynet.jarvis.gestures.kind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.gestures.HandTracker
 import com.skynet.jarvis.gestures.P
@@ -79,7 +86,10 @@ class DebugScreen(host: MainActivity) : Screen(host) {
     // ───────────────────────── Gestures ─────────────────────────
     private fun LinearLayout.gestures() {
         var dryRun = true
-        val actions = GestureActions(host)
+        var engineRef: GestureEngine? = null
+        val actions = GestureActions(host) { engineRef?.disarm() }
+        val cfg = GestureConfig.forSensitivity(g.prefs.gestureSensitivity, g.prefs.gestureMirrored)
+        var lastKind: GestureKind? = null
 
         val frame = FrameLayout(context).apply { setBackgroundColor(Neo.SURFACE) }
         val preview = PreviewView(context).apply {
@@ -93,7 +103,11 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
         val readout = mono("Camera off.")
         val lastGesture = text("", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
-        val lastDetail = muted("", 12)
+        val lastDetail = muted("", 6)
+        val assignBtn = pop("Assign this gesture…", Style.SECONDARY, compact = true) {
+            lastKind?.let { host.openGestures(it) }
+        }.apply { visibility = android.view.View.GONE }
+        pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
         val history = mutableListOf<String>()
         val historyView = mono("", 12)
 
@@ -109,16 +123,26 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         cameraBtn = pop("Start camera", Style.PRIMARY, compact = true) {
             if (tracker != null) { stopCamera(); cameraBtn.label = "Start camera"; readout.text = "Camera off."; overlay.update(null, com.skynet.jarvis.gestures.Pose.OTHER, false); return@pop }
             host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
-                if (GestureService.running) host.stopService(Intent(host, GestureService::class.java)) // free the camera
+              val wasRunning = GestureService.running
+              if (wasRunning) {
+                  host.stopService(Intent(host, GestureService::class.java)) // free the camera
+                  readout.text = "Pausing background gesture mode…"
+              }
+              // Give the service time to release the camera before we open it here.
+              main.postDelayed(start@{
+                if (tracker != null || !host.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@start
                 var lastHand: List<P>? = null
                 val engine = GestureEngine(
-                    GestureConfig(mirrored = g.prefs.gestureMirrored),
-                    onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions) } },
+                    cfg,
+                    onDiag = { d -> val h = lastHand; main.post { overlay.update(h, d.pose, d.armedMsLeft > 0); readout.text = describe(d, actions, cfg) } },
                 ) { gesture ->
                     main.post {
-                        val plan = actions.plan(gesture)
+                        val pkg = actions.foregroundApp()
+                        val plan = actions.plan(gesture, pkg)
                         lastGesture.text = "${name(gesture)}  →  ${plan.description}"
-                        lastDetail.text = "in ${actions.foregroundApp()} · " + if (dryRun) "dry run, not performed" else "performed"
+                        val from = plan.scope?.let { " · mapping: ${scopeName(it)}" } ?: ""
+                        lastDetail.text = "in $pkg$from · " + if (dryRun) "dry run, not performed" else "performed"
+                        gesture.kind?.let { lastKind = it; assignBtn.label = "Assign ${it.label}…"; assignBtn.visibility = android.view.View.VISIBLE }
                         if (!dryRun) plan.run()
                         DebugLog.log("GESTURE", "[debug${if (dryRun) " dry" else ""}] ${name(gesture)} → ${plan.description}")
                         val ts = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -127,45 +151,64 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                         historyView.text = history.joinToString("\n")
                     }
                 }
-                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false) { hand, ts ->
+                engineRef = engine
+                val t = HandTracker(host, host, preview.surfaceProvider, throttleIdle = false, feature = "Debug camera",
+                    onStatus = { st -> main.post { readout.text = st } }) { hand, ts ->
                     lastHand = hand
                     engine.onFrame(hand, ts)
                 }
-                if (t.start()) { tracker = t; cameraBtn.label = "Stop camera" }
-                else readout.text = "Hand model missing from the app (assets/hand_landmarker.task)."
+                if (t.start()) {
+                    tracker = t; cameraBtn.label = "Stop camera"; cameraBtn.invalidate()
+                    main.postDelayed({
+                        if (tracker === t && t.frames == 0L) readout.text = "No frames from the camera after 5 s.\n" +
+                            "• Quick settings → Camera access must be ON\n• Close other apps using the camera\n• Tap Stop, then Start again"
+                    }, 5_000)
+                } else readout.text = "Hand model missing from the app (assets/hand_landmarker.task)."
+              }, if (wasRunning) 800L else 0L)
             }
         }
 
         card {
             label("How to test")
-            muted("✋ Hold an open palm ~0.4 s → ARMED (skeleton turns lime)\n" +
-                "🤏 Claw + twist → volume knob (15° per step)\n" +
-                "✋ Swipe left = next · swipe right = back\n" +
-                "👍 Hold → confirm pending action  ·  ✊ Hold 1.2 s → exit", 0)
+            muted("✋ Hold a still open palm ~${cfg.armHoldMs} ms → ARMED (skeleton turns lime)\n" +
+                "Then: swipe ←→↑↓ · claw + twist (knob, ${cfg.knobStepDeg.toInt()}° per step) · 🤏 pinch tap · ☝ point · ✌ V sign\n" +
+                "Any time: 👍 / 👎 hold ${cfg.thumbsHoldMs} ms · ✊ hold ${cfg.exitHoldMs} ms\n" +
+                "What each one does depends on the gesture map (and the app in front).", 0)
         }
         label("Recent gestures")
         removeView(historyView); add(historyView, 0)
     }
 
-    private fun name(g: Gesture) = when (g) {
-        is Gesture.Knob -> if (g.step > 0) "Knob ↻" else "Knob ↺"
-        is Gesture.Swipe -> "Swipe ${g.dir.name.lowercase()}"
-        Gesture.Armed -> "Armed"
-        Gesture.ThumbsUp -> "Thumbs up"
-        Gesture.Exit -> "Fist (exit)"
+    private fun name(g: Gesture) = g.kind?.let { "${it.emoji} ${it.label}" } ?: "Armed"
+
+    private fun scopeName(s: MapScope) = when (s) {
+        MapScope.APP -> "this app"
+        MapScope.GLOBAL -> "global"
+        MapScope.DEFAULT -> "default"
     }
 
-    private fun describe(d: GestureDiag, actions: GestureActions): String {
+    private fun describe(d: GestureDiag, actions: GestureActions, cfg: GestureConfig): String {
         val fingers = listOf("index", "middle", "ring", "pinky")
         return buildString {
             appendLine("hand      ${if (d.handVisible) "visible" else "—"}   ·   fps ${"%.0f".format(tracker?.fps ?: 0f)}")
             appendLine(if (d.handVisible) "pose      ${d.pose}  (held ${d.heldMs} ms)" else "pose      —")
             if (d.fingerRatios.isNotEmpty()) appendLine("fingers   " + d.fingerRatios.mapIndexed { i, r -> "${fingers[i]} ${"%.2f".format(r)}" }.joinToString("  "))
-            appendLine("          open>1.65 claw 1.25–1.75 curled<1.25")
-            appendLine("roll      ${"%.0f".format(d.rollDeg)}°   knob accum ${"%+.0f".format(d.knobAccumDeg)}° / 15°")
-            appendLine("swipe dx  ${"%+.2f".format(d.swipeDx)}  (needs ±0.22)")
+            appendLine("          open>${cfg.openRatio} claw ${cfg.curledRatio}–${cfg.openRatio + 0.1f} curled<${cfg.curledRatio}")
+            appendLine("roll      ${"%.0f".format(d.rollDeg)}°   knob accum ${"%+.0f".format(d.knobAccumDeg)}° / ${cfg.knobStepDeg.toInt()}°")
+            appendLine("swipe     dx ${"%+.2f".format(d.swipeDx)} (±${cfg.swipeMinDx})  dy ${"%+.2f".format(d.swipeDy)} (±${cfg.swipeMinDy})")
             appendLine("armed     ${if (d.armedMsLeft > 0) "${d.armedMsLeft} ms left" else "no"}")
-            append("app       ${actions.foregroundApp()}")
+            val pkg = actions.foregroundApp()
+            appendLine("app       $pkg")
+            // Dry run of the mapping for the pose being held (in the app in front).
+            val k = GestureKind.forPose(d.pose)
+            if (d.handVisible && k != null) {
+                val p = actions.plan(k, pkg)
+                append("would run ${k.label} → ${p.description} (${p.scope?.let(::scopeName) ?: "?"})")
+            } else {
+                val l = actions.plan(GestureKind.SWIPE_LEFT, pkg).description
+                val r = actions.plan(GestureKind.SWIPE_RIGHT, pkg).description
+                append("would run ← $l · → $r")
+            }
         }
     }
 
@@ -309,7 +352,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Live log ─────────────────────────
     private fun LinearLayout.log() {
-        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET")
+        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS")
         var f = 0
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {

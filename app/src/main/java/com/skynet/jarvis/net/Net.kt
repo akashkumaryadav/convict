@@ -1,6 +1,12 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.net
 
 import android.util.Log
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -13,6 +19,7 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * THE ONLY place in Skynet that touches the network (enforced by NetworkIsolationTest).
+ *  • only with your consent for this exact purpose ([NetConsent]) — checked on every hop
  *  • HTTPS only, allowlisted hosts only — checked on every redirect hop
  *  • every hop is written to the internet log, including blocked and failed attempts
  *  • resumable downloads (HTTP Range) so a 4 GB model survives a dropped connection
@@ -33,12 +40,19 @@ class Net(private val log: NetLogDao) {
         while (true) {
             val host = current.host.orEmpty()
             val started = System.currentTimeMillis()
+            if (!NetConsent.isGranted(purpose)) {
+                record("GET", current, host, purpose, 0, 0, 0, started, "BLOCKED: no consent")
+                Audit.blocked(Category.NETWORK, "Request without your consent", "$host · $purpose")
+                throw IOException("Not allowed — tap Download and approve to go online")
+            }
             if (current.protocol != "https") {
                 record("GET", current, host, purpose, 0, 0, 0, started, "BLOCKED: not HTTPS")
+                Audit.blocked(Category.NETWORK, "Non-HTTPS request", host)
                 throw IOException("Only HTTPS is allowed")
             }
             if (!NetPolicy.isAllowed(host)) {
                 record("GET", current, host, purpose, 0, 0, 0, started, "BLOCKED: host not on allowlist")
+                Audit.blocked(Category.NETWORK, "Request to a host not on the allowlist", host)
                 throw Blocked(host)
             }
 
@@ -129,6 +143,7 @@ class Net(private val log: NetLogDao) {
         status: Int, bytesIn: Long, bytesOut: Long, started: Long, note: String?,
     ) {
         DebugLog.log("NET", "$status $method $host ${note ?: ""}".trim())
+        if (status != 0) Audit.record(Category.NETWORK, "$method $host → ${if (status < 0) "failed" else status}", purpose, dedupeMs = 0)
         log.insert(
             NetLogEntry(
                 time = started, method = method, url = NetPolicy.redact(url.toString()), host = host,

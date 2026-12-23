@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.voice
 
 import android.content.Context
@@ -10,6 +14,8 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.core.Prefs
 import kotlinx.coroutines.Dispatchers
@@ -53,16 +59,21 @@ class SpeechInput(
         else -> "error $code"
     }
 
-    private fun create(): SpeechRecognizer =
-        if (SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
-        } else {
-            Log.w("Skynet", "On-device recognizer unavailable; falling back to default (offline preferred)")
+    /**
+     * On-device only. The default recognizer may send audio to Google's servers, so it is used only
+     * if you explicitly turned on "Cloud speech" in Setup (off by default).
+     */
+    private fun create(): SpeechRecognizer? = when {
+        SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        prefs.allowCloudSpeech -> {
+            Audit.record(Category.MICROPHONE, "Using cloud speech (you allowed it)")
             SpeechRecognizer.createSpeechRecognizer(ctx)
         }
+        else -> null
+    }
 
-    private fun obtain(): SpeechRecognizer =
-        if (keepWarm) warm ?: create().also { warm = it } else create()
+    private fun obtain(): SpeechRecognizer? =
+        if (keepWarm) warm ?: create()?.also { warm = it } else create()
 
     /** Main thread. Destroys the recognizer unless it is the healthy warm one. */
     private fun recycle(sr: SpeechRecognizer, healthy: Boolean) {
@@ -102,7 +113,13 @@ class SpeechInput(
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 lastError = null
-                val sr = obtain()
+                val sr = obtain() ?: run {
+                    lastError = "on-device speech unavailable (cloud speech is off)"
+                    cont.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+                // Expected-mic marker: the access log flags mic use outside these as suspicious.
+                Audit.expect(Category.MICROPHONE, "Voice command")
                 var done = false
                 var lastPartial: String? = null
                 var commit: Runnable? = null
@@ -110,6 +127,7 @@ class SpeechInput(
                 fun finish(text: String?, healthy: Boolean, stop: Boolean) {
                     if (done) return
                     done = true
+                    Audit.unexpect(Category.MICROPHONE, "Voice command")
                     commit?.let(main::removeCallbacks)
                     if (stop) runCatching { sr.cancel() }
                     if (cont.isActive) cont.resume(text?.takeIf { it.isNotBlank() })

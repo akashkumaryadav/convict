@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.events
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -19,6 +25,7 @@ class SmsReceiver : BroadcastReceiver() {
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         val from = parts.firstOrNull()?.originatingAddress.orEmpty()
         val body = parts.joinToString("") { it.messageBody.orEmpty() }
+        Audit.record(Category.SMS, "Read an incoming SMS", "from $from")
         dispatchAsync {
             finance.ingest(body, "sms:$from")
             events.dispatch(Event.SmsReceived(from, body))

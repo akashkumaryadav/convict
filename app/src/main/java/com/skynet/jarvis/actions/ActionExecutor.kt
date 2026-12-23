@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.actions
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -127,6 +133,7 @@ class ActionExecutor(
                 ?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
             ?: a.instruction
             ?: return null
+        Audit.record(Category.OUTBOUND, "Replied to a message", "to ${ac.sender}", dedupeMs = 0)
         ReplyCache.send(ctx, action, text)
         Notifications.info(ctx, "Replied to ${ac.sender}: $text")
         return null
@@ -136,6 +143,7 @@ class ActionExecutor(
     private suspend fun call(who: String, ac: ActionContext): String {
         val c = memory.resolve(who)
             ?: return Lang.t(ac.lang, "I couldn't find $who in your contacts.", "$who कॉन्टैक्ट्स में नहीं मिला।")
+        Audit.record(Category.OUTBOUND, "Placed a call", "to ${c.name}", dedupeMs = 0)
         ctx.getSystemService(TelecomManager::class.java)
             .placeCall(Uri.fromParts("tel", c.phone, null), Bundle())
         return Lang.t(ac.lang, "Calling ${c.name}.", "${c.name} को कॉल कर रहा हूँ।")
@@ -154,7 +162,10 @@ class ActionExecutor(
             c to text
         }
         val job: suspend () -> Unit = {
-            for ((c, text) in messages) WhatsApp.send(ctx, prefs, c.phone, text)
+            for ((c, text) in messages) {
+                Audit.record(Category.OUTBOUND, "Sent a WhatsApp message", "to ${c.name}", dedupeMs = 0)
+                WhatsApp.send(ctx, prefs, c.phone, text)
+            }
         }
 
         if (WhatsApp.canAutomate(ctx)) {
@@ -182,6 +193,7 @@ class ActionExecutor(
             ?: return Lang.t(ac.lang, "I don't have a UPI ID for ${a.payee}. Save it under Places first.",
                 "${a.payee} की UPI ID सेव नहीं है। पहले Places में सेव करें।")
         val name = place?.payeeName ?: place?.name ?: upi
+        Audit.record(Category.OUTBOUND, "Opened a UPI payment", "to $name${a.amount?.let { " · ₹${it.toInt()}" } ?: ""} (you confirm with PIN/biometric)", dedupeMs = 0)
         Upi.launch(ctx, prefs, upi, name, a.amount, a.note)
         val amt = a.amount?.let { " of ${it.toInt()} rupees" } ?: ""
         return Lang.t(ac.lang, "Opening payment$amt to $name. Confirm with your PIN or fingerprint.",
@@ -191,13 +203,38 @@ class ActionExecutor(
     private fun openApp(name: String, ac: ActionContext): String {
         val pm = ctx.packageManager
         val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        val match = apps.firstOrNull { it.loadLabel(pm).toString().equals(name, true) }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().contains(name, true) }
+            .map { it to norm(it.loadLabel(pm).toString()) }
+        val q = norm(name)
+        val match = (apps.firstOrNull { it.second == q }
+            ?: apps.firstOrNull { it.second.startsWith(q) || q.startsWith(it.second) && it.second.length >= 4 }
+            ?: apps.firstOrNull { q.length >= 3 && q in it.second }
+            ?: apps.filter { q.length >= 4 }.minByOrNull { distance(it.second, q) }?.takeIf { distance(it.second, q) <= 2 })
+            ?.first
             ?: return Lang.t(ac.lang, "I couldn't find an app called $name.", "$name नाम का ऐप नहीं मिला।")
-        pm.getLaunchIntentForPackage(match.activityInfo.packageName)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ?.let(ctx::startActivity)
-        return Lang.t(ac.lang, "Opening ${match.loadLabel(pm)}.", "${match.loadLabel(pm)} खोल रहा हूँ।")
+        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ?: return Lang.t(ac.lang, "That app can't be opened.", "वो ऐप खुल नहीं सकता।")
+        // Android blocks background apps from opening activities; the accessibility service is exempt.
+        val launcher: Context = JarvisAccessibilityService.instance ?: ctx
+        launcher.startActivity(intent)
+        val label = match.loadLabel(pm)
+        if (JarvisAccessibilityService.instance == null) Notifications.info(ctx,
+            "If $label didn't open, turn on Skynet in Accessibility settings — Android blocks opening apps from the background otherwise.")
+        return Lang.t(ac.lang, "Opening $label.", "$label खोल रहा हूँ।")
+    }
+
+    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun distance(a: String, b: String): Int {
+        val d = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = d[0]; d[0] = i
+            for (j in 1..b.length) {
+                val t = d[j]
+                d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+                prev = t
+            }
+        }
+        return d[b.length]
     }
 
     private fun gestureMode(on: Boolean, ac: ActionContext): String {

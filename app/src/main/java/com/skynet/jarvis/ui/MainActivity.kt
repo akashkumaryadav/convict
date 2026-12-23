@@ -1,9 +1,16 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -16,10 +23,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import com.skynet.jarvis.core.ContactRef
 import com.skynet.jarvis.core.JarvisApp
+import com.skynet.jarvis.core.KillSwitch
+import com.skynet.jarvis.models.ModelDownloadService
+import com.skynet.jarvis.models.ModelOption
+import com.skynet.jarvis.net.NetConsent
+import com.skynet.jarvis.net.NetPolicy
+import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
 import com.skynet.jarvis.ui.screens.DebugScreen
+import com.skynet.jarvis.ui.screens.GesturesScreen
 import com.skynet.jarvis.ui.screens.HomeScreen
 import com.skynet.jarvis.ui.screens.MoneyScreen
 import com.skynet.jarvis.ui.screens.RulesScreen
@@ -52,8 +67,33 @@ class MainActivity : ComponentActivity() {
     private var pendingGrant: (() -> Unit)? = null
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val cb = pendingGrant; pendingGrant = null
-        if (result.values.all { it }) cb?.invoke() else toast("Permission needed for that")
+        when {
+            result.values.all { it } -> cb?.invoke()
+            // Denied before with "don't ask again" (or twice): Android won't show the prompt any more.
+            result.filterValues { !it }.keys.none(::shouldShowRequestPermissionRationale) -> {
+                toast("Android won't ask again — turn it on in Settings → Permissions")
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            else -> toast("Permission needed for that")
+        }
         current?.onShown()
+    }
+
+    private var pendingContact: ((ContactRef) -> Unit)? = null
+    /** System contact picker: works even without the Contacts permission (one-time access to the picked row). */
+    private val contactLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = pendingContact; pendingContact = null
+        val uri = res.data?.data ?: return@registerForActivityResult
+        val proj = arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+        runCatching {
+            contentResolver.query(uri, proj, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val number = c.getString(1)
+                    if (number.isNullOrBlank()) toast("That contact has no phone number")
+                    else cb?.invoke(ContactRef(c.getString(0) ?: number, number))
+                }
+            }
+        }.onFailure { toast("Couldn't read that contact: ${it.message}") }
     }
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) JarvisApp.graph.scope.launch { JarvisApp.graph.models.import(uri) }
@@ -80,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (currentIndex != TAB_HOME) go(TAB_HOME) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (currentIndex == SUB_SCREEN) go(returnTo) else if (currentIndex != TAB_HOME) go(TAB_HOME) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
 
@@ -100,6 +140,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         go(intent?.getIntExtra(EXTRA_TAB, TAB_HOME) ?: TAB_HOME)
+        if (KillSwitch.isOff(this)) offerTurnOn()
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -114,6 +155,28 @@ class MainActivity : ComponentActivity() {
             val p = Neo.dp(context, 10); setPadding(p, Neo.dp(context, 6), p, Neo.dp(context, 6))
         }
         addView(statusPill)
+        addView(android.widget.ImageView(context).apply {
+            setImageResource(com.skynet.jarvis.R.drawable.ic_power); contentDescription = "Kill switch"
+            val p = Neo.dp(context, 8); setPadding(p, p, 0, p)
+            setOnClickListener { askKill() }
+        }, LinearLayout.LayoutParams(Neo.dp(context, 40), Neo.dp(context, 40)))
+    }
+
+    /** Kill switch: stops everything and exits; see core/KillSwitch. Also a Quick Settings tile. */
+    fun askKill() = confirm("Turn Skynet completely off?",
+        "Stops listening, gestures, downloads, alarms, place triggers and the AI model, and disables " +
+            "everything that could wake Skynet (boot, SMS, notifications, accessibility). Uses no battery until you turn it on again. " +
+            "Your rules, people, places and history are kept.\n\nTip: add the “Skynet” Quick Settings tile for one-tap on/off.",
+        "Turn off") { lifecycleScope.launch { finishAndRemoveTask(); KillSwitch.turnOff(this@MainActivity) } }
+
+    private fun offerTurnOn() {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Skynet is off")
+            .setMessage("Nothing is running and nothing can wake it. Turn it back on? Whatever was running before (listening, gestures) restarts.")
+            .setCancelable(false)
+            .setPositiveButton("Turn on") { _, _ -> lifecycleScope.launch { KillSwitch.turnOn(this@MainActivity); toast("Skynet is on"); current?.onShown() } }
+            .setNegativeButton("Keep off") { _, _ -> finishAndRemoveTask() }
+            .show()
     }
 
     private fun bottomBar(): View = LinearLayout(this).apply {
@@ -141,11 +204,27 @@ class MainActivity : ComponentActivity() {
 
     fun go(index: Int) {
         if (index == currentIndex) return
+        show(tabs[index].second(this), index)
+    }
+
+    /** Tab index to return to from a sub-screen (Gestures editor), which has no tab of its own. */
+    private var returnTo = TAB_HOME
+
+    /**
+     * Gesture map editor — reached from Home, Setup and Debug (no tab, keeps the bottom bar readable).
+     * @param kind preselect a gesture (opens its target picker); @param pkg preselect an app scope.
+     */
+    fun openGestures(kind: GestureKind? = null, pkg: String? = null) {
+        if (currentIndex >= 0) returnTo = currentIndex
+        show(GesturesScreen(this, kind, pkg), SUB_SCREEN)
+    }
+
+    private fun show(screen: Screen, index: Int) {
         current?.onHide()
         screenJob?.cancel()
         val job = SupervisorJob()
         screenJob = job
-        val screen = tabs[index].second(this).also { it.scope = CoroutineScope(Dispatchers.Main.immediate + job) }
+        screen.scope = CoroutineScope(Dispatchers.Main.immediate + job)
         current = screen
         currentIndex = index
         tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.FAINT) }
@@ -181,6 +260,29 @@ class MainActivity : ComponentActivity() {
 
     fun pickModelFile() = importLauncher.launch(arrayOf("*/*"))
 
+    fun pickContact(then: (ContactRef) -> Unit) {
+        pendingContact = then
+        contactLauncher.launch(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI))
+    }
+
+    /** Nothing goes online without this: shows exactly what will be sent, then grants one purpose. */
+    fun downloadWithConsent(opt: ModelOption) {
+        val host = Uri.parse(opt.url).host.orEmpty()
+        val token = JarvisApp.graph.prefs.hfToken.isNotBlank() && NetPolicy.sendsToken(host)
+        confirm("Go online to download?", "${opt.label}\n\n" + NetConsent.disclosure(host, token), "Allow download") {
+            NetConsent.grant(opt.purpose)
+            ModelDownloadService.start(this, opt)
+        }
+    }
+
+    fun confirm(title: String, message: String, yes: String, onYes: () -> Unit) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton(yes) { _, _ -> onYes() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     /** The browser does the networking here, not Skynet. */
     fun openUrl(link: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
 
@@ -189,6 +291,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val TAB_HOME = 0
+        const val SUB_SCREEN = -2
         const val TAB_RULES = 1
         const val TAB_MONEY = 2
         const val TAB_SETUP = 3

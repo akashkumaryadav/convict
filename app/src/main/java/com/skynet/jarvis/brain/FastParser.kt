@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.brain
 
 import com.skynet.jarvis.rules.Action
@@ -28,6 +32,19 @@ object FastParser {
     private val remember = Regex("^(?:remember|yaad rakho|yaad rakhna)\\s+(?:that\\s+)?(.+?)\\s+(?:is|hai|means|matlab)\\s+(.+)$", ic)
     private val budget = Regex("\\bbudget\\b.*?(?:rs\\.?|₹)?\\s*(\\d{3,})", ic)
     private val listRules = Regex("\\b(list|show|what are|kaunse|kya)\\b.*\\b(rules|automations|reminders)\\b", ic)
+    // "open YouTube", "launch the camera app", "youtube kholo", "यूट्यूब ओपन करो"
+    private val openEn = Regex("^(?:please\\s+)?(?:open|launch|start|kholo|chalao)\\s+(?:the\\s+)?(.+?)(?:\\s+app)?(?:\\s+(?:please|now|abhi))?$", ic)
+    private val openHi = Regex("^(.+?)\\s+(?:app\\s+|ऐप\\s+|एप\\s+)?(?:open|kholo|khol do|kholdo|chalao|chala do|chalu|start|ओपन|खोलो|खोल दो|चलाओ|चला दो|चालू|स्टार्ट)\\s*(?:karo|kar do|kardo|kr do|krdo|करो|कर दो|करें|कीजिए)?$", ic)
+
+    // "message Vishwa hi", "text mom I'm coming", "send a whatsapp to Rahul saying hello", "tell papa I'll be late"
+    private val msgEn = Regex("^(?:send\\s+)?(?:a\\s+)?(?:message|msg|text|whatsapp|wa)\\s+(?:to\\s+)?((?:my\\s+)?[^\\s:,]+)[\\s:,]+(?:saying\\s+|that\\s+)?(.+)$", ic)
+    private val tellEn = Regex("^tell\\s+((?:my\\s+)?[^\\s:,]+)[\\s:,]+(?:that\\s+)?(.+)$", ic)
+    private val sendTo = Regex("^send\\s+(.+?)\\s+to\\s+((?:my\\s+)?[^\\s]+)(?:\\s+on\\s+whatsapp)?$", ic)
+    // "Vishwa ko hi bolo", "mummy ko message karo ki main aa raha hoon", "पापा को गुड मॉर्निंग भेजो"
+    private val msgHi = Regex("^(.+?)\\s+(?:ko|को)\\s+(?:message|msg|whatsapp|मैसेज|मेसेज)\\s+(?:karo|kar do|kardo|bhejo|करो|कर दो|भेजो)\\s+(?:ki|कि)?\\s*(.+)$", ic)
+    private val sayHi = Regex("^(.+?)\\s+(?:ko|को)\\s+(.+?)\\s+(?:bolo|bol do|boldo|bhejo|bhej do|bhejdo|likho|keh do|kehdo|kaho|message karo|msg karo|बोलो|बोल दो|भेजो|भेज दो|लिखो|कह दो|कहो|मैसेज करो)$", ic)
+    private val callHindi = Regex("^(.+?)\\s+को\\s+(?:कॉल|काल|फोन|फ़ोन)\\s*(?:करो|कर दो|लगाओ|लगा दो|करें)?$", ic)
+
     private val cancelRule = Regex("^(?:cancel|delete|remove|hatao|hata do)\\s+(?:the\\s+)?(?:rule|automation)?\\s*(?:about|for|wala|wali)?\\s*(.+)$", ic)
 
     private val categories = mapOf(
@@ -61,6 +78,7 @@ object FastParser {
 
         callNow.find(text)?.let { return now(Action.Call(it.groupValues[1].trim())) }
         callHinglish.find(text)?.let { return now(Action.Call(it.groupValues[1].trim())) }
+        callHindi.find(text)?.let { return now(Action.Call(it.groupValues[1].trim())) }
 
         val amount = (payAmountFirst.find(text) ?: amountThenPay.find(text))?.groupValues?.get(1)?.toDoubleOrNull()
         if (amount != null) {
@@ -69,7 +87,26 @@ object FastParser {
                 ?: if (here.containsMatchIn(text)) "here" else null
             if (payee != null) return now(Action.Pay(payee, amount))
         }
+
+        (msgHi.find(text) ?: sayHi.find(text))?.let { return message(it.groupValues[1], it.groupValues[2]) }
+        (msgEn.find(text) ?: tellEn.find(text))?.let { return message(it.groupValues[1], it.groupValues[2]) }
+        sendTo.find(text)?.let { m -> if (m.groupValues[1].none(Char::isDigit)) return message(m.groupValues[2], m.groupValues[1]) }
+
+        (openEn.find(text) ?: openHi.find(text))?.let { return now(Action.OpenApp(AppNames.latin(it.groupValues[1].trim()))) }
         return null
+    }
+
+    private fun message(to: String, body: String): Rule? {
+        val who = to.trim().removePrefix("my ").trim()
+        val text = fixMishearing(body.trim().trim('"', '“', '”'))
+        if (who.isEmpty() || text.isEmpty()) return null
+        return Rule(actions = listOf(Action.SendMessage(listOf(who), text)))
+    }
+
+    /** Speech recognisers often hear a lone "hi" as "high" / "hai" / "hay". */
+    fun fixMishearing(t: String): String = when (t.lowercase()) {
+        "high", "hai", "hay", "hii", "hiii", "हाय", "हाई" -> "hi"
+        else -> t
     }
 
     private fun period(t: String): String {

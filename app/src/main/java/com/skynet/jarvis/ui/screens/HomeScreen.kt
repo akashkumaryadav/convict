@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.ui.screens
 
 import android.Manifest
@@ -39,12 +43,13 @@ class HomeScreen(host: MainActivity) : Screen(host) {
             if (JarvisService.running) host.stopService(Intent(host, JarvisService::class.java))
             else host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host) }
         }
-        val gestures = pop("", Style.SECONDARY, bottomDp = 22) {
+        val gestures = pop("", Style.SECONDARY, bottomDp = 8) {
             if (GestureService.running) host.stopService(Intent(host, GestureService::class.java))
             else host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
                 host.startForegroundService(Intent(host, GestureService::class.java))
             }
         }
+        pop("✋ Gesture map — choose what each gesture does", Style.SECONDARY, compact = true, bottomDp = 22) { host.openGestures() }
         scope.launch {
             while (isActive) {
                 listen.label = if (JarvisService.running) "● Listening — tap to stop" else "○ Not listening — tap to start"
@@ -99,6 +104,8 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 }
             }
         }
+        text("Skynet ${com.skynet.jarvis.BuildConfig.VERSION_NAME}  ·  ${com.skynet.jarvis.core.Author.COPYRIGHT}",
+            11f, Neo.FAINT, bottomDp = 4).gravity = android.view.Gravity.CENTER
     }
 
     private fun greeting(): String = when (LocalTime.now().hour) {

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
 # Downloads the free, on-device models Skynet needs.
 #   1. Hand landmarker (gestures)         → bundled into the APK (app/src/main/assets)
 #   2. Vosk small Indian-English (wake)   → models/vosk/   (pushed to phone by push_models.sh)

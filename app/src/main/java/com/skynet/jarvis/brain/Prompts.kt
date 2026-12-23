@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.brain
 
 import java.time.LocalDateTime
@@ -45,8 +49,8 @@ Turn the user's command (English, Hindi or Hinglish) into ONE JSON rule. Output 
 Shape: {"trigger":T,"actions":[A,...],"once":false,"validFor":"today|tomorrow|week"}
 Leave out "trigger" if it runs now, "once" if true, "validFor" if not time-limited.
 Rules:
-- A command WITHOUT if/when/whenever/jab/agar/every/daily/roz/har/at <time>/after runs NOW: no trigger.
-- "message|text|whatsapp X <words>" or "X ko <words> bhejo/bolo" = send <words> to X now.
+- A plain command with no if/when/whenever/jab/agar/every/daily/roz/har/at <time>/after ALWAYS runs NOW: no trigger.
+- "message|text|whatsapp X <words>" or "X ko <words> bhejo/bolo" means SEND <words> to X now, not wait for X's message.
 - Use trigger "message" ONLY when waiting for someone else to message first ("when X messages", "X ka message aaye").
 T:
 {"type":"message","app":"whatsapp|sms|telegram|any","from":"<person>","contains":"<optional>"}
@@ -70,6 +74,10 @@ Categories: food, groceries, travel, shopping, bills, entertainment, health, oth
             """{"actions":[{"type":"open_app","name":"YouTube","query":"lofi music"}]}"""),
         Example("message vishwa hi",
             """{"actions":[{"type":"send","to":["vishwa"],"text":"hi"}]}"""),
+        Example("message Vishwa that I reached home",
+            """{"actions":[{"type":"send","to":["vishwa"],"text":"I reached home"}]}"""),
+        Example("open youtube and turn the volume up",
+            """{"actions":[{"type":"open_app","name":"YouTube"},{"type":"volume","steps":2}]}"""),
         Example("whatsapp rahul I'm running late",
             """{"actions":[{"type":"send","to":["rahul"],"text":"I'm running late"}]}"""),
         Example("priya ko bolo main 10 minute mein aa raha hoon",

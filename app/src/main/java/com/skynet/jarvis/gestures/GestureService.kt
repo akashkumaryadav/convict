@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.gestures
 
 import android.content.pm.ServiceInfo
@@ -15,19 +19,24 @@ import kotlinx.coroutines.launch
 /** Camera foreground service for hand gestures. Auto-stops after 10 minutes without seeing a hand. */
 class GestureService : LifecycleService() {
     private var tracker: HandTracker? = null
-    private val main = Handler(Looper.getMainLooper())
+    // Async messages skip vsync barriers, so actions don't wait behind UI frames.
+    private val main = Handler.createAsync(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
         startForeground(
             Notifications.ID_GESTURE,
-            Notifications.ongoing(this, "Gesture mode: open palm to arm · claw-twist = volume · swipe = next/back · fist = exit"),
+            Notifications.ongoing(this, "Gesture mode: open palm to arm · then swipe / twist / pinch / point / ✌ · fist = exit. Edit in Skynet → Gestures"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         )
         running = true
-        val actions = GestureActions(this)
-        val engine = GestureEngine(GestureConfig(mirrored = JarvisApp.graph.prefs.gestureMirrored)) { g ->
-            main.post { actions.perform(g) }
+        val prefs = JarvisApp.graph.prefs
+        GestureMap.load(this) // into memory now, so no gesture ever touches disk
+        lateinit var engine: GestureEngine
+        val actions = GestureActions(this) { engine.disarm() }
+        engine = GestureEngine(GestureConfig.forSensitivity(prefs.gestureSensitivity, prefs.gestureMirrored)) { g ->
+            val pkg = actions.foregroundApp() // capture the app in front at recognition time
+            main.post { actions.perform(g, pkg) }
         }
         val started = SystemClock.uptimeMillis()
         tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.start() }

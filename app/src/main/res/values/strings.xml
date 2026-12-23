@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Skynet</string>
     <string name="a11y_desc">Lets Skynet see which app is open, tap buttons (e.g. WhatsApp Send), and perform gestures like Back and swipes on your behalf.</string>
+    <string name="copyright">© 2026 Akash Kumar Yadav. All rights reserved.</string>
+    <string name="author">Akash Kumar Yadav</string>
 </resources>

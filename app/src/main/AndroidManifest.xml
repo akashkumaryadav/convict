@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Skynet · © 2026 Akash Kumar Yadav. All rights reserved. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -56,10 +57,16 @@
     <application
         android:name=".core.JarvisApp"
         android:allowBackup="false"
-        android:icon="@android:drawable/ic_btn_speak_now"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar"
         tools:targetApi="35">
+        <meta-data android:name="com.skynet.jarvis.author" android:value="${author}" />
+        <meta-data android:name="com.skynet.jarvis.copyright" android:value="@string/copyright" />
+
 
         <!-- On-device LLM GPU backend (MediaPipe → OpenCL on Adreno). Apps targeting 31+ must
              declare vendor native libs or the GPU delegate can't load and inference falls back to CPU. -->
@@ -131,6 +138,18 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".core.KillSwitchTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="Skynet"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
 
         <receiver android:name=".events.AlarmReceiver" android:exported="false" />
         <receiver android:name=".events.GeofenceReceiver" android:exported="false" />
