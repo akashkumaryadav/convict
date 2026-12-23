@@ -77,8 +77,37 @@ sealed interface Action {
     @Serializable @SerialName("volume")
     data class Volume(val steps: Int) : Action
 
+    /** Open any installed app by spoken name (any script). With [query]: search inside that app. */
     @Serializable @SerialName("open_app")
-    data class OpenApp(val name: String) : Action
+    data class OpenApp(val name: String, val query: String? = null) : Action
+
+    /** Tap an on-screen element by its visible text/description ("Subscriptions", "first video"). */
+    @Serializable @SerialName("tap")
+    data class Tap(val target: String) : Action
+
+    /** Type into the focused / first text field; [submit] presses the keyboard's Enter/Search key. */
+    @Serializable @SerialName("type_text")
+    data class TypeText(val text: String, val submit: Boolean = false) : Action
+
+    /** direction: "down" | "up" | "left" | "right". */
+    @Serializable @SerialName("scroll")
+    data class Scroll(val direction: String = "down") : Action
+
+    /** command: "play_pause" | "play" | "pause" | "next" | "previous" | "stop". */
+    @Serializable @SerialName("media")
+    data class Media(val command: String = "play_pause") : Action
+
+    /**
+     * command: "back" | "home" | "recents" | "notifications" | "quick_settings" | "dismiss_notifications" |
+     * "screenshot" | "lock" | "power_menu" | "split_screen" | "flashlight_on" | "flashlight_off" |
+     * "mute" | "unmute" | "wifi" | "bluetooth" | "volume_panel" | "settings".
+     */
+    @Serializable @SerialName("system")
+    data class SystemCmd(val command: String) : Action
+
+    /** Multi-step goal inside any app ("in YouTube search lofi and play the first video"). */
+    @Serializable @SerialName("screen_act")
+    data class ScreenAct(val goal: String) : Action
 
     @Serializable @SerialName("gesture_mode")
     data class GestureMode(val on: Boolean) : Action
@@ -97,6 +126,19 @@ sealed interface Action {
 
     @Serializable @SerialName("cancel_rule")
     data class CancelRule(val match: String) : Action
+}
+
+/**
+ * True when the action could act in the owner's name inside another app (submit typed text, press a
+ * Send/Pay-like button, or a screen goal that mentions such things). Callers should confirm first,
+ * like SendMessage.
+ */
+fun Action.actsOnYourBehalf(): Boolean = when (this) {
+    is Action.TypeText -> submit
+    is Action.Tap -> com.skynet.jarvis.os.Safety.isRisky(target)
+    is Action.ScreenAct -> com.skynet.jarvis.os.Safety.isRisky(goal) ||
+        Regex("\\b(send|pay|buy|order|delete|post|share|call)\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal)
+    else -> false
 }
 
 val RuleJson = Json {

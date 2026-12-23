@@ -13,6 +13,7 @@ import android.graphics.Path
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.delay
 
 /**
@@ -33,10 +34,34 @@ class JarvisAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
             // Ignore the notification shade / keyboard popping over the real app.
-            if (pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("honeyboard")) {
-                foregroundPackage = pkg
-            }
+            if (!isOverlayPackage(pkg)) foregroundPackage = pkg
         }
+    }
+
+    /**
+     * Root of the window the user is looking at: the active window, unless that is the
+     * notification shade or the keyboard — then the top application window underneath.
+     */
+    fun appRoot(): AccessibilityNodeInfo? {
+        val active = rootInActiveWindow
+        if (active != null && !isOverlayPackage(active.packageName?.toString().orEmpty())) return active
+        return windows.asSequence()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { it.layer }
+            .mapNotNull { it.root }
+            .firstOrNull() ?: active
+    }
+
+    fun globalAction(action: Int, what: String): Boolean =
+        performGlobalAction(action).also { Audit.record(Category.ACCESSIBILITY, what, dedupeMs = 2_000) }
+
+    /** Synthetic tap at screen pixels (for elements that don't expose a click action, e.g. web/Compose content). */
+    fun tapAt(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        return dispatchGesture(
+            GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(),
+            null, null,
+        )
     }
 
     override fun onInterrupt() = Unit
@@ -95,7 +120,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun click(node: AccessibilityNodeInfo): Boolean {
+    /** Clicks the node or its nearest clickable ancestor. */
+    fun click(node: AccessibilityNodeInfo): Boolean {
         var cur: AccessibilityNodeInfo? = node
         while (cur != null) {
             if (cur.isClickable && cur.isEnabled) return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -116,6 +142,9 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        fun isOverlayPackage(pkg: String) =
+            pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("honeyboard") || pkg.contains("keyboard")
+
         @Volatile var instance: JarvisAccessibilityService? = null
             private set
     }

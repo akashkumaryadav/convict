@@ -44,7 +44,26 @@ object Describe {
         is Action.Speak -> "say \"${a.text}\""
         is Action.Notify -> "notify me: ${a.text}"
         is Action.Volume -> if (a.steps > 0) "volume up" else "volume down"
-        is Action.OpenApp -> "open ${a.name}"
+        is Action.OpenApp -> if (a.query.isNullOrBlank()) "open ${a.name}" else "search \"${a.query}\" in ${a.name}"
+        is Action.Tap -> "tap \"${a.target}\""
+        is Action.TypeText -> "type ${preview(a.text)}" + if (a.submit) " and submit" else ""
+        is Action.Scroll -> "scroll ${a.direction}"
+        is Action.Media -> when (a.command) {
+            "play" -> "play media"; "pause" -> "pause media"; "next" -> "next track"
+            "previous" -> "previous track"; "stop" -> "stop media"; else -> "play/pause media"
+        }
+        is Action.SystemCmd -> a.command.replace('_', ' ').let {
+            when (a.command) {
+                "back", "home" -> "go $it"
+                "screenshot" -> "take a screenshot"
+                "lock" -> "lock the phone"
+                "flashlight_on" -> "turn the torch on"
+                "flashlight_off" -> "turn the torch off"
+                "mute", "unmute", "split_screen" -> it
+                else -> "open $it"
+            }
+        }
+        is Action.ScreenAct -> "on screen: ${a.goal}"
         is Action.GestureMode -> "gesture mode ${if (a.on) "on" else "off"}"
         is Action.Remember -> "remember ${a.alias} is ${a.contact}"
         is Action.SpendQuery -> "tell me ${a.category ?: "total"} spending (${a.period})"
@@ -52,4 +71,7 @@ object Describe {
         Action.ListRules -> "list my automations"
         is Action.CancelRule -> "cancel automation \"${a.match}\""
     }
+
+    /** Typed text can be private (it goes into other apps): show only the start. */
+    private fun preview(t: String) = if (t.length <= 24) "\"$t\"" else "\"${t.take(20)}…\""
 }

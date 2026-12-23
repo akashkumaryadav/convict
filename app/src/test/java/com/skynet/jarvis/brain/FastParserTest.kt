@@ -63,4 +63,84 @@ class FastParserTest {
     @Test fun messageTriggerStillGoesToLlm() = assertNull(FastParser.parse("when Vishwa messages reply hi"))
 
     @Test fun callHindi() = assertEquals(Action.Call("पापा"), action("पापा को कॉल करो"))
+
+    // --- universal app control (app names stay as spoken; resolved at run time) ---
+
+    @Test fun openAnyApp() {
+        assertEquals(Action.OpenApp("YouTube"), action("open YouTube"))
+        assertEquals(Action.OpenApp("camera"), action("launch the camera app"))
+        assertEquals(Action.OpenApp("instagram"), action("instagram kholo"))
+        assertEquals(Action.OpenApp("यूट्यूब"), action("यूट्यूब खोलो"))
+        assertEquals(Action.OpenApp("whatsapp"), action("whatsapp kholo"))
+        assertEquals(Action.OpenApp("Some Random App"), action("open Some Random App"))
+    }
+
+    @Test fun searchInApp() {
+        assertEquals(Action.OpenApp("youtube", "lofi beats"), action("search lofi beats on youtube"))
+        assertEquals(Action.OpenApp("amazon", "headphones"), action("search for headphones in amazon"))
+        assertEquals(Action.OpenApp("youtube", "arijit singh"), action("youtube pe arijit singh search karo"))
+        assertEquals(Action.OpenApp("यूट्यूब", "लोफी गाने"), action("यूट्यूब में लोफी गाने खोजो"))
+        assertEquals(Action.OpenApp("youtube", "lofi"), action("open youtube and search lofi"))
+        assertEquals(Action.OpenApp("youtube", "lofi"), action("youtube kholo aur lofi search karo"))
+        assertEquals(Action.OpenApp("youtube", "rock and roll"), action("search rock and roll on youtube"))
+    }
+
+    @Test fun searchWithoutAppIsAScreenGoal() =
+        assertEquals(Action.ScreenAct("search pizza near me"), action("search pizza near me"))
+
+    @Test fun playOnApp() {
+        assertEquals(Action.ScreenAct("play lofi on spotify"), action("play lofi on spotify"))
+        assertEquals(Action.ScreenAct("youtube pe lofi chalao"), action("youtube pe lofi chalao"))
+        assertEquals(Action.ScreenAct("यूट्यूब पर लोफी गाने चलाओ"), action("यूट्यूब पर लोफी गाने चलाओ"))
+    }
+
+    @Test fun compoundGoal() = assertEquals(
+        Action.ScreenAct("in YouTube search lofi and play the first video"),
+        action("in YouTube search lofi and play the first video"),
+    )
+
+    @Test fun tapTypeScroll() {
+        assertEquals(Action.Tap("Subscriptions"), action("tap on Subscriptions"))
+        assertEquals(Action.Tap("the first video"), action("click the first video"))
+        assertEquals(Action.Tap("search"), action("search pe click karo"))
+        assertEquals(Action.Tap("सर्च"), action("सर्च पर टैप करो"))
+        assertEquals(Action.Tap("like"), action("like dabao"))
+        assertEquals(Action.TypeText("hello world", false), action("type hello world"))
+        assertEquals(Action.TypeText("lofi", true), action("type lofi and search"))
+        assertEquals(Action.Scroll("down"), action("scroll down"))
+        assertEquals(Action.Scroll("up"), action("upar scroll karo"))
+        assertEquals(Action.Scroll("down"), action("नीचे स्क्रॉल करो"))
+    }
+
+    @Test fun systemCommands() {
+        assertEquals(Action.SystemCmd("back"), action("go back"))
+        assertEquals(Action.SystemCmd("back"), action("wapas jao"))
+        assertEquals(Action.SystemCmd("home"), action("go home"))
+        assertEquals(Action.SystemCmd("recents"), action("recent apps"))
+        assertEquals(Action.SystemCmd("notifications"), action("show notifications"))
+        assertEquals(Action.SystemCmd("screenshot"), action("take a screenshot"))
+        assertEquals(Action.SystemCmd("screenshot"), action("स्क्रीनशॉट लो"))
+        assertEquals(Action.SystemCmd("flashlight_on"), action("torch on karo"))
+        assertEquals(Action.SystemCmd("flashlight_off"), action("turn off the flashlight"))
+        assertEquals(Action.SystemCmd("flashlight_on"), action("टॉर्च जलाओ"))
+        assertEquals(Action.SystemCmd("lock"), action("lock the phone"))
+        assertEquals(Action.SystemCmd("lock"), action("phone lock karo"))
+    }
+
+    @Test fun mediaCommands() {
+        assertEquals(Action.Media("pause"), action("pause"))
+        assertEquals(Action.Media("pause"), action("pause the music"))
+        assertEquals(Action.Media("play"), action("play music"))
+        assertEquals(Action.Media("play"), action("gaana chalao"))
+        assertEquals(Action.Media("next"), action("next song"))
+        assertEquals(Action.Media("next"), action("agla gaana"))
+        assertEquals(Action.Media("previous"), action("previous track"))
+        assertEquals(Action.Media("previous"), action("पिछला गाना"))
+        assertEquals(Action.Media("pause"), action("गाना रोको"))
+    }
+
+    @Test fun messagesStillWin() {
+        assertEquals(Action.SendMessage(listOf("mom"), "I'm coming"), action("message mom I'm coming"))
+        assertEquals(Action.Call("papa"), action("call papa"))
+    }
 }

@@ -4,11 +4,15 @@
  */
 package com.skynet.jarvis.brain
 
+import com.skynet.jarvis.os.Cmd
+import com.skynet.jarvis.os.Grammar
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Rule
 
 /**
- * Instant, LLM-free handling of common one-shot commands (English + Roman Hinglish).
+ * Instant, LLM-free handling of common one-shot commands (English, Roman Hinglish, Devanagari Hindi).
+ * App/device commands use the generic verb grammar in os/Grammar — app names are kept as spoken and
+ * resolved against the installed apps at run time, so this works for every app without a list.
  * Anything conditional ("if", "when", "jab", "every day"...) is left to the LLM.
  */
 object FastParser {
@@ -32,10 +36,6 @@ object FastParser {
     private val remember = Regex("^(?:remember|yaad rakho|yaad rakhna)\\s+(?:that\\s+)?(.+?)\\s+(?:is|hai|means|matlab)\\s+(.+)$", ic)
     private val budget = Regex("\\bbudget\\b.*?(?:rs\\.?|₹)?\\s*(\\d{3,})", ic)
     private val listRules = Regex("\\b(list|show|what are|kaunse|kya)\\b.*\\b(rules|automations|reminders)\\b", ic)
-    // "open YouTube", "launch the camera app", "youtube kholo", "यूट्यूब ओपन करो"
-    private val openEn = Regex("^(?:please\\s+)?(?:open|launch|start|kholo|chalao)\\s+(?:the\\s+)?(.+?)(?:\\s+app)?(?:\\s+(?:please|now|abhi))?$", ic)
-    private val openHi = Regex("^(.+?)\\s+(?:app\\s+|ऐप\\s+|एप\\s+)?(?:open|kholo|khol do|kholdo|chalao|chala do|chalu|start|ओपन|खोलो|खोल दो|चलाओ|चला दो|चालू|स्टार्ट)\\s*(?:karo|kar do|kardo|kr do|krdo|करो|कर दो|करें|कीजिए)?$", ic)
-
     // "message Vishwa hi", "text mom I'm coming", "send a whatsapp to Rahul saying hello", "tell papa I'll be late"
     private val msgEn = Regex("^(?:send\\s+)?(?:a\\s+)?(?:message|msg|text|whatsapp|wa)\\s+(?:to\\s+)?((?:my\\s+)?[^\\s:,]+)[\\s:,]+(?:saying\\s+|that\\s+)?(.+)$", ic)
     private val tellEn = Regex("^tell\\s+((?:my\\s+)?[^\\s:,]+)[\\s:,]+(?:that\\s+)?(.+)$", ic)
@@ -69,6 +69,9 @@ object FastParser {
 
         if (conditional.containsMatchIn(text)) return null
 
+        // Device commands first: "phone lock karo" must not become a call to "lock karo".
+        Grammar.parseDevice(text)?.let { c -> deviceAction(c)?.let { return now(it) } }
+
         if (volUp.containsMatchIn(text)) return now(Action.Volume(+2))
         if (volDown.containsMatchIn(text)) return now(Action.Volume(-2))
 
@@ -88,20 +91,46 @@ object FastParser {
             if (payee != null) return now(Action.Pay(payee, amount))
         }
 
-        (msgHi.find(text) ?: sayHi.find(text))?.let { return message(it.groupValues[1], it.groupValues[2]) }
-        (msgEn.find(text) ?: tellEn.find(text))?.let { return message(it.groupValues[1], it.groupValues[2]) }
-        sendTo.find(text)?.let { m -> if (m.groupValues[1].none(Char::isDigit)) return message(m.groupValues[2], m.groupValues[1]) }
+        (msgHi.find(text) ?: sayHi.find(text))?.let { m -> message(m.groupValues[1], m.groupValues[2])?.let { return it } }
+        (msgEn.find(text) ?: tellEn.find(text))?.let { m -> message(m.groupValues[1], m.groupValues[2])?.let { return it } }
+        sendTo.find(text)?.let { m -> if (m.groupValues[1].none(Char::isDigit)) message(m.groupValues[2], m.groupValues[1])?.let { return it } }
 
-        (openEn.find(text) ?: openHi.find(text))?.let { return now(Action.OpenApp(AppNames.latin(it.groupValues[1].trim()))) }
-        return null
+        return appCommand(text)?.let(now)
+    }
+
+    /** open / search in / play on / tap / type / scroll… for any app, or a multi-step screen goal. */
+    private fun appCommand(text: String): Action? {
+        val steps = Grammar.parseGoal(text) ?: return null
+        val c = steps.singleOrNull() ?: return Action.ScreenAct(Grammar.prep(text))
+        return when (c) {
+            is Cmd.Open -> Action.OpenApp(c.app)
+            is Cmd.Search -> if (c.app != null) Action.OpenApp(c.app, c.query) else Action.ScreenAct(Grammar.prep(text))
+            is Cmd.Play -> Action.ScreenAct(Grammar.prep(text))
+            is Cmd.Tap -> Action.Tap(c.target)
+            is Cmd.Type -> Action.TypeText(c.text, c.submit)
+            else -> deviceAction(c)
+        }
+    }
+
+    private fun deviceAction(c: Cmd): Action? = when (c) {
+        is Cmd.System -> Action.SystemCmd(c.command)
+        is Cmd.Media -> Action.Media(c.command)
+        is Cmd.Scroll -> Action.Scroll(c.direction)
+        else -> null
     }
 
     private fun message(to: String, body: String): Rule? {
         val who = to.trim().removePrefix("my ").trim()
         val text = fixMishearing(body.trim().trim('"', '“', '”'))
         if (who.isEmpty() || text.isEmpty()) return null
+        // "whatsapp kholo aur…", "whatsapp pe X search karo" are app commands, not a message to "kholo"/"pe".
+        if (who.lowercase() in notARecipient) return null
         return Rule(actions = listOf(Action.SendMessage(listOf(who), text)))
     }
+
+    private val notARecipient = setOf(
+        "pe", "par", "per", "mein", "me", "kholo", "open", "khol", "chalao", "app", "में", "पे", "पर", "खोलो",
+    )
 
     /** Speech recognisers often hear a lone "hi" as "high" / "hai" / "hay". */
     fun fixMishearing(t: String): String = when (t.lowercase()) {

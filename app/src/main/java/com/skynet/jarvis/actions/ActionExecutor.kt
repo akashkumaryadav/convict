@@ -28,6 +28,12 @@ import com.skynet.jarvis.finance.BudgetWatcher
 import com.skynet.jarvis.finance.Ledger
 import com.skynet.jarvis.gestures.GestureLauncherActivity
 import com.skynet.jarvis.gestures.GestureService
+import com.skynet.jarvis.os.AppControl
+import com.skynet.jarvis.os.AppIndex
+import com.skynet.jarvis.os.DeviceControl
+import com.skynet.jarvis.os.Outcome
+import com.skynet.jarvis.os.Screen
+import com.skynet.jarvis.os.ScreenAgent
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.RuleStore
@@ -55,6 +61,10 @@ class ActionExecutor(
     private val ruleStore: RuleStore,
 ) {
     private val audio = ctx.getSystemService(AudioManager::class.java)
+
+    /** Universal app control (any installed app, any screen). The app index warms up in the background now. */
+    val apps: AppControl = AppControl(ctx, AppIndex.get(ctx), DeviceControl(ctx))
+    private val screenAgent = ScreenAgent(apps, llm)
 
     fun speak(text: String) = speaker.say(text)
 
@@ -95,7 +105,13 @@ class ActionExecutor(
             }
             null
         }
-        is Action.OpenApp -> openApp(a.name, ac)
+        is Action.OpenApp -> say(apps.open(a.name, a.query), ac)
+        is Action.Tap -> say(apps.tap(a.target), ac)
+        is Action.TypeText -> say(apps.type(a.text, a.submit), ac)
+        is Action.Scroll -> say(apps.scroll(a.direction), ac)
+        is Action.Media -> say(apps.media(a.command), ac)
+        is Action.SystemCmd -> say(apps.system(a.command), ac)
+        is Action.ScreenAct -> say(screenAgent.run(a.goal), ac)
         is Action.GestureMode -> gestureMode(a.on, ac)
         is Action.Remember -> {
             val c = memory.saveAlias(a.alias, a.contact)
@@ -200,41 +216,10 @@ class ActionExecutor(
             "$name को${a.amount?.let { " ${it.toInt()} रुपये" } ?: ""} पेमेंट खोल रहा हूँ। पिन या फिंगरप्रिंट से कन्फ़र्म करें।")
     }
 
-    private fun openApp(name: String, ac: ActionContext): String {
-        val pm = ctx.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it to norm(it.loadLabel(pm).toString()) }
-        val q = norm(name)
-        val match = (apps.firstOrNull { it.second == q }
-            ?: apps.firstOrNull { it.second.startsWith(q) || q.startsWith(it.second) && it.second.length >= 4 }
-            ?: apps.firstOrNull { q.length >= 3 && q in it.second }
-            ?: apps.filter { q.length >= 4 }.minByOrNull { distance(it.second, q) }?.takeIf { distance(it.second, q) <= 2 })
-            ?.first
-            ?: return Lang.t(ac.lang, "I couldn't find an app called $name.", "$name नाम का ऐप नहीं मिला।")
-        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ?: return Lang.t(ac.lang, "That app can't be opened.", "वो ऐप खुल नहीं सकता।")
-        // Android blocks background apps from opening activities; the accessibility service is exempt.
-        val launcher: Context = JarvisAccessibilityService.instance ?: ctx
-        launcher.startActivity(intent)
-        val label = match.loadLabel(pm)
-        if (JarvisAccessibilityService.instance == null) Notifications.info(ctx,
-            "If $label didn't open, turn on Skynet in Accessibility settings — Android blocks opening apps from the background otherwise.")
-        return Lang.t(ac.lang, "Opening $label.", "$label खोल रहा हूँ।")
-    }
-
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-
-    private fun distance(a: String, b: String): Int {
-        val d = IntArray(b.length + 1) { it }
-        for (i in 1..a.length) {
-            var prev = d[0]; d[0] = i
-            for (j in 1..b.length) {
-                val t = d[j]
-                d[j] = minOf(d[j] + 1, d[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
-                prev = t
-            }
-        }
-        return d[b.length]
+    /** Spoken reply for an app/device outcome. Quick device actions (scroll, media keys, Back) succeed silently. */
+    private fun say(o: Outcome, ac: ActionContext): String? {
+        if (!o.ok) DebugLog.log("ACTION", "✗ ${o.en}")
+        return Lang.t(ac.lang, o.en, o.hi).ifBlank { null }
     }
 
     private fun gestureMode(on: Boolean, ac: ActionContext): String {
