@@ -7,6 +7,7 @@ package com.skynet.jarvis.brain
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Perf
+import com.skynet.jarvis.core.Replies
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.actsOnYourBehalf
 import com.skynet.jarvis.rules.Describe
@@ -91,13 +92,13 @@ class CommandRouter(
         val rule = a.rule ?: return when (a.source) {
             "LLM not installed" -> Lang.t(lang, "I can only do simple commands until the on-device model is installed.",
                 "ऑन-डिवाइस मॉडल इंस्टॉल होने तक मैं सिर्फ़ आसान कमांड कर सकता हूँ।")
-            else -> Lang.t(lang, "Sorry, I didn't understand that.", "माफ़ कीजिए, समझ नहीं आया।")
+            else -> Replies.p.notUnderstood(lang)
         }
 
         val description = a.description ?: Describe.rule(rule)
         if (a.needsConfirmation) {
-            val answer = ask(Lang.t(lang, "$description. Shall I?", "$description. कर दूँ?"))
-            if (!Lang.isYes(answer)) return Lang.t(lang, "Okay, cancelled.", "ठीक है, रद्द कर दिया।")
+            val answer = ask(Replies.p.confirm(lang, description))
+            if (!Lang.isYes(answer)) return Replies.p.cancelled(lang)
         }
         return execute(rule, lang, session)
     }
@@ -108,10 +109,11 @@ class CommandRouter(
         val feedback = engine.add(rule, lang)
         if (rule.trigger is Trigger.Now) session?.observeAll(rule.actions)
         Perf.mark("action dispatched")
+        // Nothing to report (scroll, volume, media keys…): a varied acknowledgement, a word, or just a tone.
         return feedback ?: if (rule.trigger is Trigger.Now) {
-            Lang.t(lang, "Done.", "हो गया।")
+            Replies.p.ack(rule.actions, lang)
         } else {
-            Lang.t(lang, "Got it. ${Describe.rule(rule)}", "ठीक है। ${Describe.rule(rule)}")
+            Replies.p.saved(lang, Describe.rule(rule))
         }
     }
 
@@ -137,7 +139,7 @@ class CommandRouter(
             r.spoken?.let(spoken::add)
         }
         Perf.mark("action dispatched", "${actions.size}-step chain")
-        return spoken.joinToString(" ").ifBlank { Lang.t(lang, "Done.", "हो गया।") }
+        return spoken.joinToString(" ").ifBlank { Replies.p.ack(actions, lang) }
     }
 
     /**

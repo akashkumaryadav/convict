@@ -13,6 +13,9 @@ import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.core.Prefs
 import com.skynet.jarvis.net.Net
 import com.skynet.jarvis.voice.JarvisService
+import com.skynet.jarvis.voice.NeuralVoice
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +27,14 @@ import java.io.File
 import java.io.IOException
 import java.util.zip.ZipInputStream
 
-enum class ModelKind { WAKE, LLM }
+enum class ModelKind {
+    WAKE, LLM,
+    /** Neural voices (Piper via sherpa-onnx), one per reply language, and the engine that runs them. */
+    VOICE_EN, VOICE_HI, VOICE_ENGINE;
+
+    /** "en" / "hi" for voice kinds. */
+    val voiceLang: String? get() = when (this) { VOICE_EN -> "en"; VOICE_HI -> "hi"; else -> null }
+}
 
 data class ModelOption(
     val id: String,
@@ -34,6 +44,8 @@ data class ModelOption(
     val approxBytes: Long,
     val gated: Boolean,       // needs Hugging Face login + license acceptance
     val pageUrl: String? = null,
+    /** If set, the download must have exactly this SHA-256 (native code is pinned). */
+    val sha256: String? = null,
 ) {
     /** Consent key: the download only runs while you've allowed exactly this purpose. */
     val purpose get() = "download: $label"
@@ -66,7 +78,37 @@ object ModelCatalog {
         ),
     )
 
-    fun byId(id: String) = (llms + wake).firstOrNull { it.id == id }
+    private const val PIPER = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+
+    /**
+     * Neural voices: Piper (VITS) int8 models packaged for sherpa-onnx (each ~21 MB, includes espeak-ng data).
+     * Voice licenses are the datasets': see each archive's MODEL_CARD (the Hindi voices are CC BY-NC-SA 4.0).
+     */
+    val voices = listOf(
+        ModelOption("voice-en-amy", ModelKind.VOICE_EN, "Neural voice · English · Amy (US, female)",
+            "$PIPER/vits-piper-en_US-amy-medium-int8.tar.bz2", 21_028_122, gated = false),
+        ModelOption("voice-en-ryan", ModelKind.VOICE_EN, "Neural voice · English · Ryan (US, male)",
+            "$PIPER/vits-piper-en_US-ryan-medium-int8.tar.bz2", 21_083_446, gated = false),
+        ModelOption("voice-en-jenny", ModelKind.VOICE_EN, "Neural voice · English · Jenny (UK, female)",
+            "$PIPER/vits-piper-en_GB-jenny_dioco-medium-int8.tar.bz2", 20_950_036, gated = false),
+        ModelOption("voice-hi-priyamvada", ModelKind.VOICE_HI, "Neural voice · Hindi · Priyamvada (female)",
+            "$PIPER/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2", 21_097_319, gated = false),
+        ModelOption("voice-hi-pratham", ModelKind.VOICE_HI, "Neural voice · Hindi · Pratham (male)",
+            "$PIPER/vits-piper-hi_IN-pratham-medium-int8.tar.bz2", 20_987_965, gated = false),
+    )
+
+    /**
+     * The neural voice engine: sherpa-onnx 1.13.8 (Apache-2.0) with its bundled espeak-ng phonemizer
+     * (GPL-3.0) — the last release that still includes it. Only the arm64 library is unpacked.
+     */
+    val voiceEngine = ModelOption(
+        "voice-engine", ModelKind.VOICE_ENGINE, "Neural voice engine · sherpa-onnx 1.13.8",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar",
+        38_691_998, gated = false, pageUrl = "https://github.com/k2-fsa/sherpa-onnx",
+        sha256 = "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471",
+    )
+
+    fun byId(id: String) = (llms + wake + voices + voiceEngine).firstOrNull { it.id == id }
 
     fun custom(url: String) = ModelOption(
         "custom", ModelKind.LLM, "Custom model", url.trim(), 0, gated = url.contains("huggingface.co"),
@@ -87,12 +129,16 @@ class ModelManager(
     private val net: Net,
     private val prefs: Prefs,
     private val llm: LlmBrain,
+    /** Called with "en"/"hi" after a neural voice is installed (Speaker reloads it). */
+    private val onVoiceInstalled: (String) -> Unit = {},
 ) {
     private val dir: File get() = ctx.getExternalFilesDir("models")!!.also { it.mkdirs() }
     private val llmFile get() = File(dir, "llm.task")
     private val voskDir get() = File(dir, "vosk")
 
-    private val _state = MutableStateFlow(mapOf(ModelKind.WAKE to current(ModelKind.WAKE), ModelKind.LLM to current(ModelKind.LLM)))
+    private fun voiceDir(lang: String) = NeuralVoice.dir(ctx, lang)
+
+    private val _state = MutableStateFlow(ModelKind.entries.associateWith { current(it) })
     val state: StateFlow<Map<ModelKind, ModelState>> = _state.asStateFlow()
 
     private fun set(kind: ModelKind, s: ModelState) = _state.update { it + (kind to s) }
@@ -101,6 +147,16 @@ class ModelManager(
         ModelKind.LLM -> if (llmFile.exists()) ModelState.Installed(llmFile.length(), prefs.llmName.ifBlank { "llm.task" }) else ModelState.Missing
         ModelKind.WAKE -> if (File(voskDir, "am").exists() || File(voskDir, "conf").exists())
             ModelState.Installed(voskDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }, "Vosk en-IN") else ModelState.Missing
+        ModelKind.VOICE_EN, ModelKind.VOICE_HI -> {
+            val d = voiceDir(kind.voiceLang!!)
+            val ok = File(d, "tokens.txt").exists() && d.listFiles()?.any { it.name.endsWith(".onnx") } == true
+            if (ok) ModelState.Installed(d.walkTopDown().filter { it.isFile }.sumOf { it.length() },
+                File(d, NeuralVoice.NAME_FILE).takeIf { it.exists() }?.readText()?.trim() ?: "Neural voice")
+            else ModelState.Missing
+        }
+        ModelKind.VOICE_ENGINE -> NeuralVoice.engineFile(ctx).let { f ->
+            if (f.isFile) ModelState.Installed(f.length(), "sherpa-onnx 1.13.8 · arm64") else ModelState.Missing
+        }
     }
 
     fun refresh() {
@@ -125,6 +181,13 @@ class ModelManager(
             set(opt.kind, ModelState.Downloading(opt.label, part.takeIf { it.exists() }?.length() ?: 0, opt.approxBytes))
             net.download(opt.url, part, opt.purpose, prefs.hfToken.ifBlank { null }) { done, total ->
                 set(opt.kind, ModelState.Downloading(opt.label, done, if (total > 0) total else opt.approxBytes))
+            }
+            opt.sha256?.let { expected ->
+                val got = sha256(part)
+                if (!got.equals(expected, ignoreCase = true)) {
+                    part.delete()
+                    throw IOException("Checksum mismatch — download discarded (got ${got.take(12)}…, expected ${expected.take(12)}…)")
+                }
             }
             install(opt.kind, part, opt.label)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -200,7 +263,95 @@ class ModelManager(
                     ctx.startService(Intent(ctx, JarvisService::class.java).setAction(JarvisService.ACTION_RELOAD))
                 }
             }
+            ModelKind.VOICE_EN, ModelKind.VOICE_HI -> installVoice(kind.voiceLang!!, file, label)
+            ModelKind.VOICE_ENGINE -> installEngine(file)
         }
+        set(kind, current(kind))
+    }
+
+    /** Unpacks a sherpa-onnx Piper archive (.tar.bz2: model .onnx + tokens.txt + espeak-ng-data/). */
+    private fun installVoice(lang: String, file: File, label: String) {
+        if (file.length() < 1_000_000) {
+            val head = file.readBytes().take(200).toByteArray().toString(Charsets.UTF_8)
+            file.delete()
+            throw IOException("That doesn't look like a voice (${file.length()} bytes). Server said: ${head.take(120)}")
+        }
+        val staging = File(dir, "voice-$lang.staging").apply { deleteRecursively(); mkdirs() }
+        try {
+            untarBz2(file, staging)
+            val root = staging.walkTopDown().firstOrNull { d ->
+                d.isDirectory && File(d, "tokens.txt").isFile && File(d, "espeak-ng-data").isDirectory &&
+                    d.listFiles()?.any { it.name.endsWith(".onnx") } == true
+            } ?: throw IOException("Archive doesn't contain a Piper voice (model .onnx, tokens.txt, espeak-ng-data)")
+            File(root, NeuralVoice.NAME_FILE).writeText(label)
+            val target = voiceDir(lang)
+            target.deleteRecursively()
+            target.parentFile?.mkdirs()
+            if (!root.renameTo(target)) root.copyRecursively(target, overwrite = true)
+        } finally {
+            staging.deleteRecursively()
+            file.delete()
+        }
+        onVoiceInstalled(lang)
+    }
+
+    /** Takes only jni/arm64-v8a/libsherpa-onnx-jni.so out of the (checksum-verified) AAR. */
+    private fun installEngine(aar: File) {
+        val target = NeuralVoice.engineFile(ctx)
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "engine.tmp")
+        try {
+            var found = false
+            ZipInputStream(aar.inputStream().buffered()).use { zin ->
+                while (true) {
+                    val e = zin.nextEntry ?: break
+                    if (e.name == "jni/arm64-v8a/libsherpa-onnx-jni.so") {
+                        tmp.outputStream().use { zin.copyTo(it) }
+                        found = true
+                        break
+                    }
+                }
+            }
+            if (!found) throw IOException("The engine package has no arm64 library")
+            target.delete()
+            if (!tmp.renameTo(target)) throw IOException("Couldn't install the engine")
+        } finally {
+            tmp.delete()
+            aar.delete()
+        }
+        NeuralVoice.LANGS.forEach(onVoiceInstalled)
+    }
+
+    private fun sha256(f: File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().buffered(1 shl 16).use { input ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun untarBz2(archive: File, into: File) {
+        val base = into.canonicalPath + File.separator
+        TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered(1 shl 16))).use { tin ->
+            while (true) {
+                val e = tin.nextEntry ?: break
+                val out = File(into, e.name)
+                if (!out.canonicalPath.startsWith(base)) throw IOException("Unsafe archive entry: ${e.name}") // path traversal guard
+                when {
+                    e.isDirectory -> out.mkdirs()
+                    e.isFile -> { out.parentFile?.mkdirs(); out.outputStream().use { tin.copyTo(it) } }
+                    else -> Unit // links/devices: not needed, never followed
+                }
+            }
+        }
+    }
+
+    /** Deletes an installed neural voice (Speaker falls back to the system voice). */
+    fun deleteVoice(kind: ModelKind) {
+        val lang = kind.voiceLang ?: return
+        voiceDir(lang).deleteRecursively()
+        onVoiceInstalled(lang)
         set(kind, current(kind))
     }
 

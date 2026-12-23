@@ -9,6 +9,7 @@ import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.Replies
 import kotlinx.coroutines.delay
 
 /** Result of an app/device operation, with the spoken reply in English and Hindi. */
@@ -33,7 +34,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
             // Maybe it's a tab/section of the current app ("open Subscriptions").
             if (Screen.available) {
                 val t = Screen.tap(name, timeoutMs = 600)
-                if (t is Screen.TapResult.Tapped) return Outcome.ok("Opened ${t.label}.", "${t.label} खोल दिया।")
+                if (t is Screen.TapResult.Tapped) return Outcome.ok(Replies.p.opened("en", t.label), Replies.p.opened("hi", t.label))
             }
             return Outcome.fail("I couldn't find an app called $name.", "$name नाम का ऐप नहीं मिला।")
         }
@@ -49,12 +50,12 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
             "Opening ${r.label}. If it didn't open: " + com.skynet.jarvis.actions.A11y.explain(com.skynet.jarvis.core.JarvisApp.instance),
             "${r.label} खोल रहा हूँ। न खुले तो Accessibility में Skynet चालू करें।",
         )
-        return Outcome.ok("Opening ${r.label}.", "${r.label} खोल रहा हूँ।")
+        return Outcome.ok(Replies.p.opening("en", r.label), Replies.p.opening("hi", r.label))
     }
 
     /** Search inside a specific app: its declared search intent if any (verified on screen), else its search box. */
     suspend fun searchIn(r: Resolved, query: String): Outcome {
-        val done = Outcome.ok("Searching $query on ${r.label}.", "${r.label} पर $query खोज रहा हूँ।")
+        val done = Outcome.ok(Replies.p.searching("en", query, r.label), Replies.p.searching("hi", query, r.label))
         val pkg = (r as? Resolved.App)?.entry?.pkg
         if (pkg != null) {
             val si = apps.searchIntent(apps.capabilities(pkg), query)
@@ -84,14 +85,14 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
         val fg = JarvisAccessibilityService.instance?.foregroundPackage.orEmpty()
         val realApp = fg.isNotBlank() && fg != ctx.packageName && fg !in apps.launchers && !JarvisAccessibilityService.isOverlayPackage(fg)
         if (realApp && Screen.available && Screen.searchHere(query)) {
-            return Outcome.ok("Searching $query.", "$query खोज रहा हूँ।")
+            return Outcome.ok(Replies.p.searching("en", query), Replies.p.searching("hi", query))
         }
         return webSearch(query)
     }
 
     fun webSearch(query: String): Outcome {
         device.launch(apps.webSearchIntent(query))
-        return Outcome.ok("Searching the web for $query.", "वेब पर $query खोज रहा हूँ।")
+        return Outcome.ok(Replies.p.webSearch("en", query), Replies.p.webSearch("hi", query))
     }
 
     /** Play [query] ("" = anything) in [appName], or in a player that can play by name. */
@@ -111,7 +112,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
         apps.playIntent(apps.capabilities(entry.pkg), query)?.let {
             DebugLog.log("SCREEN", "play via MEDIA_PLAY_FROM_SEARCH in ${entry.pkg}")
             device.launch(it)
-            return Outcome.ok("Playing $what on ${entry.label}.", "${entry.label} पर $what चला रहा हूँ।")
+            return Outcome.ok(Replies.p.playing("en", what, entry.label), Replies.p.playing("hi", what, entry.label))
         }
         if (query.isBlank()) { launch(Resolved.App(entry, 100)); return media("play") }
         val s = searchIn(Resolved.App(entry, 100), query)
@@ -120,11 +121,11 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
         val hit = Screen.waitFor(4_000) { ScreenMatcher.nthItem(it.snap, 1) }
             ?: return Outcome.ok("Searched $query on ${entry.label}; pick a result.", "${entry.label} पर $query खोजा; कोई नतीजा चुनें।")
         Screen.click(hit.first, hit.second)
-        return Outcome.ok("Playing $what on ${entry.label}.", "${entry.label} पर $what चला रहा हूँ।")
+        return Outcome.ok(Replies.p.playing("en", what, entry.label), Replies.p.playing("hi", what, entry.label))
     }
 
     suspend fun tap(target: String, goal: String = target): Outcome = when (val t = Screen.tap(target, goal)) {
-        is Screen.TapResult.Tapped -> Outcome.ok("Tapped ${t.label.take(40)}.", "${t.label.take(40)} दबा दिया।")
+        is Screen.TapResult.Tapped -> Outcome.ok(Replies.p.tapped("en", t.label.take(40)), Replies.p.tapped("hi", t.label.take(40)))
         is Screen.TapResult.Refused -> Outcome(false,
             "I didn't press \"${t.label.take(40)}\" because you didn't ask for that. Say it explicitly if you want it.",
             "\"${t.label.take(40)}\" नहीं दबाया, क्योंकि आपने वो नहीं कहा था।",
@@ -134,7 +135,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
     }
 
     suspend fun type(text: String, submit: Boolean): Outcome =
-        if (Screen.type(text, submit)) Outcome.ok(if (submit) "Typed and submitted." else "Typed it.", if (submit) "लिखकर भेज दिया।" else "लिख दिया।")
+        if (Screen.type(text, submit)) Outcome.ok(Replies.p.typed("en", submit), Replies.p.typed("hi", submit))
         else Outcome.fail("There's no text field on the screen.", "स्क्रीन पर लिखने की जगह नहीं है।")
 
     fun scroll(direction: String): Outcome {

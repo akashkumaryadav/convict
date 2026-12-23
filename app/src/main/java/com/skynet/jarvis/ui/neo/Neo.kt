@@ -198,3 +198,32 @@ fun ViewGroup.chips(options: List<String>, selected: Int, onSelect: (Int) -> Uni
     add(sv, 14)
     return r
 }
+
+/**
+ * Labelled slider: "Speed · 1.00×". [onChange] fires when you let go (not on every pixel).
+ * Values run from [min] to [max] in [step]s.
+ */
+fun ViewGroup.slider(
+    title: String, value: Float, min: Float, max: Float, step: Float,
+    format: (Float) -> String = { "%.2f".format(it) }, onChange: (Float) -> Unit,
+): android.widget.SeekBar {
+    val steps = Math.round((max - min) / step)
+    fun valueAt(p: Int) = min + p * step
+    val caption = text("$title · ${format(value)}", 14f, Neo.TEXT, Neo.medium, bottomDp = 2)
+    val bar = android.widget.SeekBar(context).apply {
+        this.max = steps
+        progress = Math.round((value - min) / step).coerceIn(0, steps)
+        progressTintList = android.content.res.ColorStateList.valueOf(Neo.ACCENT)
+        thumbTintList = android.content.res.ColorStateList.valueOf(Neo.ACCENT)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Neo.STROKE)
+        setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                caption.text = "$title · ${format(valueAt(p))}"
+            }
+            override fun onStartTrackingTouch(s: android.widget.SeekBar) = Unit
+            override fun onStopTrackingTouch(s: android.widget.SeekBar) = onChange(valueAt(s.progress))
+        })
+    }
+    add(bar, 14)
+    return bar
+}

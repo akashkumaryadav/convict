@@ -8,6 +8,7 @@ import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.Replies
 import kotlinx.coroutines.delay
 
 /**
@@ -41,7 +42,7 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
                 last = o
                 if (k < steps.size - 1) delay(SETTLE_MS)
             }
-            if (done.size == steps.size) return last ?: Outcome.ok("Done.", "हो गया।")
+            if (done.size == steps.size) return last ?: Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
         }
         if (!llm.available || !Screen.available) {
             return last ?: Outcome.fail("I don't know how to do that yet.", "यह अभी मुझे नहीं आता।")
@@ -53,7 +54,7 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
         is Cmd.Open -> {
             // Inside an app, "open Subscriptions" usually means a tab; otherwise an app.
             val tab = if (insideApp && Screen.available) Screen.tap(s.app, goal, timeoutMs = 1_200) else null
-            if (tab is Screen.TapResult.Tapped) Outcome.ok("Opened ${tab.label}.", "${tab.label} खोला।")
+            if (tab is Screen.TapResult.Tapped) Outcome.ok(Replies.p.opened("en", tab.label), Replies.p.opened("hi", tab.label))
             else {
                 val o = control.open(s.app)
                 (control.apps.resolve(s.app) as? Resolved.App)?.let { Screen.waitForApp(it.entry.pkg, 4_000) }
@@ -101,7 +102,7 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
                 AgentOp.Back -> { control.system("back"); done += "went back" }
                 is AgentOp.Open -> { control.open(op.app); delay(1_000); done += "opened ${op.app}" }
                 AgentOp.Wait -> { delay(800); done += "waited" }
-                AgentOp.Done -> return Outcome.ok("Done.", "हो गया।")
+                AgentOp.Done -> return Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
                 is AgentOp.Fail -> return Outcome.fail("I couldn't finish: ${op.reason}", "पूरा नहीं हो पाया: ${op.reason}")
             }
             delay(SETTLE_MS)
