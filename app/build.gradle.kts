@@ -15,8 +15,8 @@ android {
         applicationId = "com.skynet.jarvis"
         minSdk = 31          // Android 12+ (S25 Ultra ships Android 15)
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         buildConfigField("String", "AUTHOR", "\"Akash Kumar Yadav\"")
         buildConfigField("String", "COPYRIGHT", "\"© 2026 Akash Kumar Yadav. All rights reserved.\"")
         manifestPlaceholders["author"] = "Akash Kumar Yadav"

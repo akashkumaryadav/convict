@@ -18,6 +18,21 @@ class ChainAndContextTest {
 
     // ───────── chained commands ─────────
 
+    @Test fun absoluteVolume() {
+        assertEquals(listOf(Action.SystemCmd("volume_level_5")), actions("set volume to 5"))
+        assertEquals(listOf(Action.SystemCmd("volume_pct_50")), actions("volume 50 percent"))
+        assertEquals(listOf(Action.SystemCmd("volume_level_8")), actions("awaaz 8 pe karo"))
+        assertEquals(listOf(Action.SystemCmd("volume_pct_100")), actions("max volume"))
+        assertEquals(listOf(Action.SystemCmd("volume_pct_100")), actions("volume full kar do"))
+        assertEquals(listOf(Action.SystemCmd("volume_level_10")), actions("set the volume to ten"))
+        assertEquals(listOf(Action.SystemCmd("volume_pct_40")), actions("volume 40"))
+    }
+
+    @Test fun chainWithAbsoluteVolume() = assertEquals(
+        listOf(Action.OpenApp("youtube"), Action.SystemCmd("volume_level_5")),
+        actions("open youtube and then set volume to 5"),
+    )
+
     @Test fun englishChainWithAppContext() = assertEquals(
         listOf(Action.OpenApp("YouTube", "lofi"), Action.Volume(2)),
         resolved("open YouTube and search lofi then turn the volume up"),

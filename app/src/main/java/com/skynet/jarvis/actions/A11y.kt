@@ -50,24 +50,37 @@ object A11y {
 
     /**
      * Re-registers the service so Android binds it again. Needs WRITE_SECURE_SETTINGS (adb grant);
-     * only ever touches Skynet's own entry in the list.
+     * only ever touches Skynet's own entry in the list. Our entry stays out for 2 s: that clears
+     * Android's "crashed" mark (set when the process dies while bound), which otherwise blocks the
+     * rebind even though the service shows as ON. Returns at once; the re-add happens on a Handler.
      */
     fun selfHeal(ctx: Context): Boolean {
         if (!canSelfHeal(ctx)) return false
+        // One heal at a time: a repeat call inside the window would pull the entry out again.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastHealAt < HEAL_GAP_MS + 3000) return true
+        lastHealAt = now
+        val app = ctx.applicationContext
         return runCatching {
-            val cr = ctx.contentResolver
-            val me = component(ctx).flattenToString()
-            val others = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-                .split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it) != component(ctx) }
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others.joinToString(":"))
-            Thread.sleep(300)
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others + me).joinToString(":"))
-            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            val cr = app.contentResolver
+            val me = component(app)
+            fun others() = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                .split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it) != me }
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, others().joinToString(":"))
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching {
+                    Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, (others() + me.flattenToString()).joinToString(":"))
+                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                    DebugLog.log("A11Y", "self-heal: re-registered service")
+                }.onFailure { DebugLog.log("A11Y", "self-heal re-add failed: ${it.message}") }
+            }, HEAL_GAP_MS)
             Audit.record(Category.ACCESSIBILITY, "Re-registered Skynet's accessibility service", dedupeMs = 0)
-            DebugLog.log("A11Y", "self-heal: re-registered service")
             true
         }.getOrElse { DebugLog.log("A11Y", "self-heal failed: ${it.message}"); false }
     }
+
+    const val HEAL_GAP_MS = 2000L
+    @Volatile private var lastHealAt = -1_000_000L
 
     fun openSettings(ctx: Context) =
         ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

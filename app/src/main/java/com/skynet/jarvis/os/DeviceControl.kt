@@ -48,6 +48,7 @@ class DeviceControl(private val ctx: Context) {
     fun system(command: String): String? {
         val c = command.lowercase().replace(' ', '_')
         val a11y: () -> JarvisAccessibilityService = { Screen.service() }
+        if (c.startsWith("volume_pct_") || c.startsWith("volume_level_")) return setVolume(c)
         when (c) {
             "back" -> a11y().back()
             "home" -> a11y().home()
@@ -69,6 +70,15 @@ class DeviceControl(private val ctx: Context) {
             "settings" -> launch(Intent(Settings.ACTION_SETTINGS))
             else -> return "I don't know the system command $command."
         }
+        return null
+    }
+
+    /** "volume_pct_N" → N% of max; "volume_level_N" → step N on the phone's scale (S25: 0–15). */
+    private fun setVolume(c: String): String? {
+        val n = c.substringAfterLast('_').toIntOrNull() ?: return "I didn't catch the volume level."
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val target = if (c.startsWith("volume_pct_")) Math.round(n.coerceIn(0, 100) / 100f * max) else n.coerceIn(0, max)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
         return null
     }
 

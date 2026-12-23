@@ -53,7 +53,12 @@ object Describe {
             "previous" -> "previous track"; "stop" -> "stop media"; else -> "play/pause media"
         }
         is Action.SystemCmd -> a.command.replace('_', ' ').let {
-            when (a.command) {
+            val n = a.command.substringAfterLast('_')
+            when {
+                a.command == "volume_pct_100" -> "set the volume to max"
+                a.command.startsWith("volume_pct_") -> "set the volume to $n%"
+                a.command.startsWith("volume_level_") -> "set the volume to $n"
+                else -> when (a.command) {
                 "back", "home" -> "go $it"
                 "screenshot" -> "take a screenshot"
                 "lock" -> "lock the phone"
@@ -61,6 +66,7 @@ object Describe {
                 "flashlight_off" -> "turn the torch off"
                 "mute", "unmute", "split_screen" -> it
                 else -> "open $it"
+                }
             }
         }
         is Action.ScreenAct -> "on screen: ${a.goal}"

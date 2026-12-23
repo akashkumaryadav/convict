@@ -51,6 +51,8 @@ class HandTracker(
         private set
     private val exec = Executors.newSingleThreadExecutor()
     private var landmarker: HandLandmarker? = null
+    private var onGpu = false
+    private var gpuFailures = 0
     private var provider: ProcessCameraProvider? = null
     private var frame = 0L
     @Volatile private var lastHandAt = 0L
@@ -75,8 +77,8 @@ class HandTracker(
 
     /** @return false if the hand model couldn't be loaded. */
     fun start(): Boolean {
-        landmarker = runCatching { build(Delegate.GPU) }
-            .recoverCatching { Log.w("Skynet", "GPU delegate failed, using CPU", it); build(Delegate.CPU) }
+        landmarker = runCatching { build(Delegate.GPU).also { onGpu = true } }
+            .recoverCatching { Log.w("Skynet", "GPU delegate failed, using CPU", it); onGpu = false; build(Delegate.CPU) }
             .getOrElse { Log.e("Skynet", "hand landmarker unavailable", it); return false }
 
         Audit.expect(Category.CAMERA, feature)
@@ -129,7 +131,19 @@ class HandTracker(
 
             val bitmap = frameBitmap(img)
             val opts = optionsFor(img.imageInfo.rotationDegrees)
-            val result = runCatching { lm.detectForVideo(BitmapImageBuilder(bitmap).build(), opts, now) }.getOrNull()
+            val result = try {
+                lm.detectForVideo(BitmapImageBuilder(bitmap).build(), opts, now).also { gpuFailures = 0 }
+            } catch (t: Throwable) {
+                // Some GPU drivers reject the TFLite GL delegate at run time. After a few failed
+                // frames, fall back to CPU so detection keeps working instead of silently failing.
+                if (onGpu && ++gpuFailures >= 3) {
+                    Log.w("Skynet", "GPU hand tracking failing, switching to CPU", t)
+                    onGpu = false
+                    try { lm.close() } catch (_: Throwable) {}
+                    landmarker = runCatching { build(Delegate.CPU) }.getOrNull()
+                }
+                null
+            }
             val rot = img.imageInfo.rotationDegrees
             lastRotation = rot
             // MediaPipe returns landmarks in the sensor's frame; turn them upright so "up" is up
@@ -193,7 +207,9 @@ class HandTracker(
         bound.clear()
         Audit.unexpect(Category.CAMERA, feature)
         exec.execute {
-            landmarker?.close()
+            // MediaPipe can throw from close() when its GPU graph already failed; an uncaught
+            // throw here runs on a pool thread and would kill the whole app.
+            try { landmarker?.close() } catch (t: Throwable) { Log.w("Skynet", "hand landmarker close failed", t) }
             landmarker = null
         }
         exec.shutdown()

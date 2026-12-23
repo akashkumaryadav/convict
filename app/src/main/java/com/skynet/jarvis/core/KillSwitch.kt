@@ -62,6 +62,7 @@ object KillSwitch {
             .putBoolean("off", true)
             .putBoolean("was_listening", JarvisService.running)
             .putBoolean("was_gestures", GestureService.running)
+            .putBoolean("was_a11y", com.skynet.jarvis.actions.A11y.enabledInSettings(app))
             .commit()
         Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
 
@@ -87,7 +88,13 @@ object KillSwitch {
         }
         NetConsent.revokeAll()
 
-        // 4. Nothing can wake us: receivers, notification listener and accessibility service disabled
+        // 4. Nothing can wake us: receivers, notification listener and accessibility service disabled.
+        // Unbind accessibility cleanly first: if the process dies while it's bound, Android marks the
+        // service "crashed" and won't bind it again even after it's re-enabled.
+        JarvisAccessibilityService.instance?.let { svc ->
+            runCatching { svc.disableSelf() }
+            kotlinx.coroutines.delay(400)
+        }
         val pm = app.packageManager
         wakeComponents(app).forEach {
             runCatching { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
@@ -97,7 +104,11 @@ object KillSwitch {
         if (exitProcess) Process.killProcess(Process.myPid())
     }
 
-    suspend fun turnOn(ctx: Context) {
+    /**
+     * @return true if accessibility was on before and still needs the user to switch it back on
+     * (Android drops a disabled service from its enabled list; without the adb grant we can't re-add it).
+     */
+    suspend fun turnOn(ctx: Context): Boolean {
         val app = ctx.applicationContext
         val g = JarvisApp.graph
         val pm = app.packageManager
@@ -113,5 +124,29 @@ object KillSwitch {
         Audit.record(Category.OTHER, "Kill switch: Skynet turned ON", dedupeMs = 0)
         if (s.getBoolean("was_listening", false)) runCatching { JarvisService.start(app) }
         if (s.getBoolean("was_gestures", false)) runCatching { app.startForegroundService(Intent(app, GestureService::class.java)) }
+        val a11y = com.skynet.jarvis.actions.A11y
+        if (!s.getBoolean("was_a11y", false) || a11y.enabledInSettings(app)) return false
+        return !withContext(Dispatchers.IO) { restoreA11y(app) }
+    }
+
+    /**
+     * Android only accepts our entry once its accessibility manager has re-registered the just-enabled
+     * service; written earlier, it prunes the "unknown" entry. Wait for it, write, and verify.
+     */
+    private suspend fun restoreA11y(app: Context): Boolean {
+        val a11y = com.skynet.jarvis.actions.A11y
+        if (!a11y.canSelfHeal(app)) return false
+        val am = app.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val me = ComponentName(app, JarvisAccessibilityService::class.java)
+        fun registered() = am.installedAccessibilityServiceList.any {
+            it.resolveInfo.serviceInfo.let { si -> ComponentName(si.packageName, si.name) } == me
+        }
+        for (i in 0 until 20) { if (registered()) break; kotlinx.coroutines.delay(250) }
+        repeat(2) {
+            a11y.selfHeal(app)
+            kotlinx.coroutines.delay(a11y.HEAL_GAP_MS + 1500)
+            if (a11y.enabledInSettings(app)) return true
+        }
+        return a11y.enabledInSettings(app)
     }
 }

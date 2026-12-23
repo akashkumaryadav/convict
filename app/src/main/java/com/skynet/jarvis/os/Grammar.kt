@@ -49,6 +49,27 @@ object Grammar {
         rx("^(?:mute|silence)(?:\\s+(?:the\\s+)?(?:phone|sound|audio|music|media))?$|^(?:awaaz|aawaz|awaz)\\s+band\\s*$DO?$|^म्यूट\\s*$DO?$") to "mute",
         rx("^unmute(?:\\s+(?:the\\s+)?(?:phone|sound|audio|music|media))?$") to "unmute",
     )
+    // Absolute volume: "set volume to 5", "volume 50 percent", "awaaz 8 pe karo", "max volume", "volume full".
+    private const val VOL = "(?:the\\s+|media\\s+|music\\s+)?(?:volume|awaaz|aawaz|awaz|आवाज़|आवाज|वॉल्यूम)"
+    private val volMax = rx("^(?:(?:set|turn|make|put)\\s+)?(?:the\\s+)?(?:max|maximum|full|poori|puri)\\s+$VOL\\s*$DO?$|^$VOL\\s+(?:max|maximum|full|poori|puri|पूरी|फुल)(?:\\s+(?:kar\\s*do|karo|$DO))?$")
+    private val volNum = rx(
+        "^(?:(?:set|turn|make|put|change)\\s+)?$VOL\\s+(?:to\\s+|at\\s+|level\\s+)?(\\d{1,3}|$NUM_WORDS)\\s*(%|percent|per\\s*cent|pratishat)?(?:\\s+$PREP)?(?:\\s+(?:$DO|rakho|rakh do|set\\s*$DO?))?$"
+    )
+    private const val NUM_WORDS = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred"
+    private val numWords = NUM_WORDS.split('|').withIndex().associate { (i, w) -> w to if (i <= 15) i else (i - 14) * 10 }
+
+    /** "volume_pct_N" (0–100) or "volume_level_N" (a step on the phone's own scale), or null. */
+    fun volumeLevel(t: String): String? {
+        if (volMax.matches(t)) return "volume_pct_100"
+        val m = volNum.matchEntire(t) ?: return null
+        val raw = m.groupValues[1].lowercase()
+        val n = raw.toIntOrNull() ?: numWords[raw] ?: return null
+        return when {
+            m.groupValues[2].isNotEmpty() || n > 15 -> "volume_pct_${n.coerceIn(0, 100)}"
+            else -> "volume_level_$n"
+        }
+    }
+
     private val torch = rx("\\b(torch|flash\\s*light)\\b|टॉर्च|फ्लैश ?लाइट|टार्च")
     private val torchOn = rx("\\b(on|chalu|chaalu|jalao|jala do|start|enable)\\b|ऑन|चालू|जलाओ|जला दो")
     private val torchOff = rx("\\b(off|band|bujhao|bujha do|stop|disable)\\b|ऑफ|बंद|बुझाओ|बुझा दो")
@@ -116,6 +137,7 @@ object Grammar {
             if (torchOn.containsMatchIn(t)) return Cmd.System("flashlight_on")
         }
         for ((r, c) in systemRules) if (r.matches(t)) return Cmd.System(c)
+        volumeLevel(t)?.let { return Cmd.System(it) }
         for ((r, c) in mediaRules) if (r.matches(t)) return Cmd.Media(c)
         for ((r, c) in scrollRules) {
             val m = r.matchEntire(t) ?: continue

@@ -185,7 +185,14 @@ class MainActivity : ComponentActivity() {
             .setTitle("Skynet is off")
             .setMessage("Nothing is running and nothing can wake it. Turn it back on? Whatever was running before (listening, gestures) restarts.")
             .setCancelable(false)
-            .setPositiveButton("Turn on") { _, _ -> lifecycleScope.launch { KillSwitch.turnOn(this@MainActivity); toast("Skynet is on"); current?.onShown() } }
+            .setPositiveButton("Turn on") { _, _ -> lifecycleScope.launch {
+                val needsA11y = KillSwitch.turnOn(this@MainActivity)
+                toast("Skynet is on"); current?.onShown()
+                if (needsA11y) confirm("Turn accessibility back on",
+                    "Android switched off Skynet's accessibility service while it was off. Gestures and app control need it: " +
+                        "Settings → Accessibility → Installed apps → Skynet → On.\n\nTo make this automatic next time, run once from a computer:\n${com.skynet.jarvis.actions.A11y.ADB_GRANT}",
+                    "Open settings") { com.skynet.jarvis.actions.A11y.openSettings(this@MainActivity) }
+            } }
             .setNegativeButton("Keep off") { _, _ -> finishAndRemoveTask() }
             .show()
     }

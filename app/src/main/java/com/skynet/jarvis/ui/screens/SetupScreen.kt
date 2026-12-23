@@ -111,7 +111,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 actionRow(false, "Accessibility", "Off · needed for gestures and in-app actions", "Open") { a11y.openSettings(host) }
             com.skynet.jarvis.actions.A11y.State.ON_NOT_CONNECTED ->
                 actionRow(null, "Accessibility", a11y.explain(host), if (a11y.canSelfHeal(host)) "Fix" else "Open") {
-                    if (a11y.canSelfHeal(host)) { a11y.selfHeal(host); host.toast("Reconnecting…"); checklist.postDelayed({ renderChecklist() }, 1500) }
+                    if (a11y.canSelfHeal(host)) { a11y.selfHeal(host); host.toast("Reconnecting…"); checklist.postDelayed({ renderChecklist() }, a11y.HEAL_GAP_MS + 1500) }
                     else a11y.openSettings(host)
                 }
         }

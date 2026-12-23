@@ -88,6 +88,10 @@ Tap through section **1 · Setup** top to bottom:
   The same applies to Notification access.
 - **Notification access**, **display over other apps**, **battery → Unrestricted**.
 - **Download offline speech** (English India + Hindi).
+- **Recommended, once from a computer:**
+  `adb shell pm grant com.skynet.jarvis android.permission.WRITE_SECURE_SETTINGS`.
+  This lets Skynet reconnect its own accessibility service when Android drops it (shown as ON but
+  not connected), restore it after the kill switch, and switch location on/off with one tap.
 - Samsung-specific: Settings → Battery → Background usage limits → make sure Skynet is **not** in
   "Sleeping apps" / "Deep sleeping apps".
 - For spoken Hindi replies: Settings → General management → Text-to-speech → install the
@@ -104,6 +108,26 @@ Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone servic
 boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
 wait for the beep, and speak.
 
+## Talking to it like Jarvis
+
+- **Chains:** "open YouTube and search lofi then set volume to 5", "torch on aur volume badhao",
+  "volume kam karo uske baad screenshot lo". Each step runs in order; a step that fails stops the chain.
+- **Conversation mode:** after it answers, it keeps listening for about 7 seconds (a soft pip tells
+  you), so the next command needs no "Convict". Say "that's all" / "bas" / "thank you" to end it.
+  "it", "there" and "that app" refer to what you just did. Toggle it in Setup → Preferences.
+
+## Battery
+
+Skynet doesn't run everything at once (Setup → **Battery**):
+- **Wake word — Smart:** listens while the screen is on; with the screen off only when charging,
+  in the car or with headphones. Silence never reaches the recognizer.
+- **AI model** is freed from memory after 2/10/30 min with the screen off, and reloads when you say "Convict".
+- **Gesture camera** pauses face down and while the screen is off, slows down when no hand is
+  visible, and ends itself after 10 min without a hand.
+- **Location assistant:** tap **"I'm home now — remember this Wi-Fi"** once. When you leave
+  (home Wi-Fi lost plus walking, or the car connects) with location off, Skynet asks whether to turn it on; when you're
+  back home, it switches it off again. It only ever turns off location it turned on itself.
+
 ## How it stays fast
 
 Each command takes the fastest route that can handle it:
@@ -117,7 +141,14 @@ Debug → Log → **PERF** shows how long each stage took.
 
 ## Kill switch
 
-Use the power icon in the header or the **Skynet** Quick Settings tile. Turning it off stops every service, alarm, geofence and the AI model, disables everything that can wake the app (boot, SMS, notifications, accessibility) and exits. It uses no battery until you turn it back on, and your data is kept.
+Use the power icon in the header or the **Skynet** Quick Settings tile. Turning it off stops every service, alarm, geofence and the AI model, disables everything that can wake the app (boot, SMS, notifications, accessibility) and exits. It uses no battery until you turn it back on, and your data is kept. Turning it back on restores
+whatever was running, including the accessibility service (automatically with the adb grant
+above, otherwise Skynet shows you where to switch it back on).
+
+## Logs
+
+Setup → **Export all logs to a file** (or Debug → Log → Export) saves the debug log, the
+categorized access log and the internet log into one text file you choose. Nothing is uploaded.
 
 ## Debug mode
 

@@ -103,7 +103,8 @@ object FastParser {
         if (!hasConnector(text)) return parseOne(text)
         // A pure in-app goal ("open youtube and search lofi", "in YouTube search X and play the first video")
         // keeps the existing single-action form.
-        if (!conditional.containsMatchIn(text) && Grammar.parseGoal(text) != null) {
+        // System commands (volume, torch, lock…) don't need the screen agent: chain them step by step.
+        if (!conditional.containsMatchIn(text) && Grammar.parseGoal(text)?.none { it is com.skynet.jarvis.os.Cmd.System } == true) {
             parseOne(text)?.takeUnless { greedy(it) }?.let { return it }
         }
         chain(text)?.let { return it }
