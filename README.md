@@ -116,6 +116,33 @@ wait for the beep, and speak.
   you), so the next command needs no "Convict". Say "that's all" / "bas" / "thank you" to end it.
   "it", "there" and "that app" refer to what you just did. Toggle it in Setup → Preferences.
 
+## Live task card and "Your turn"
+
+While Skynet works in other apps, a small card at the bottom shows each step (✓ as it lands).
+Before anything you can't undo — send, call, pay, book — it stops at **Your turn**: tap Send /
+Cancel, or just say yes/no. A quiet "Skynet · Working on…" notification mirrors it with Cancel.
+Turn the card off in Setup → Preferences.
+
+## Lock screen
+
+Say "Convict" while the phone is locked and a panel opens over the lock screen. Quick things
+(volume, media, torch, time, reminders, spending) run without unlocking; calls, messages,
+payments, opening apps and screen control ask you to unlock first.
+
+## Routines
+
+"When I say movie night, open YouTube, set volume to 8 and turn on do not disturb" — or
+"jab main bolu movie night to …", "जब मैं बोलूँ … तो …" — or Rules → **New routine**. Then just
+say "movie night". Sensitive steps are still read back first.
+
+## For you (proactive suggestions)
+
+Learned on the phone from what you do: habits ("you usually open this around 9 on weekdays"),
+routines you say on a schedule, home/leaving/headphones/charging, and — only if you turn it on —
+your calendar (DND before meetings). Cards on Home; at most 3 quiet notifications a day, never in
+quiet hours (23:00–07:00); "Never suggest this" sticks. Message text, payments and taps are never
+recorded. Setup → Proactive suggestions.
+
 ## Your own gestures
 
 Debug → Gestures → **Edit gesture map** → **Record new gesture**. Record a still hand pose
