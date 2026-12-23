@@ -44,7 +44,8 @@ that has a UPI ID.
 |---|---|
 | ✋ Open palm, hold still ~0.4 s | **Arm** (short buzz). Stays armed 5 s after each gesture |
 | 🤏 Claw (like gripping a knob) + twist | Volume up (clockwise) / down, 15° per step |
-| ✋ Open palm, swipe **left** / **right** | Next / Back: smart per app (reel, track, photo/page, or Back) |
+| ✋ Open palm, swipe **left** / **right** (as you see it) | **Back** / **Forward**. Forward = browser forward in Chrome, Samsung Internet, Firefox, Edge, Brave, Opera, DuckDuckGo; elsewhere smart "next" (track, reel, page) |
+| ☝ After arming, draw a circle in the air with your index fingertip | **Clockwise = volume up, anticlockwise = volume down**, one step per ~300° (2 circles = 2 steps) with a haptic tick; reversing counts back |
 | ✋ Open palm, swipe **up** / **down** | Scroll down / up (next / previous reel) |
 | 🤏 Pinch (thumb taps index) | Media play / pause |
 | ✌ V sign, hold | Screenshot |
@@ -145,10 +146,21 @@ recorded. Setup → Proactive suggestions.
 
 ## Your own gestures
 
-Debug → Gestures → **Edit gesture map** → **Record new gesture**. Record a still hand pose
-(e.g. 🤘) or a shape you draw in the air with your index finger after arming (circle, Z, ✓).
-You record it three times; Skynet warns if it's too close to a built-in gesture. Then pick what it
-does, everywhere or per app. Use the Debug readout (distance vs threshold) to tune sensitivity.
+Gesture map → **Record new gesture**. Three kinds:
+
+- **Sequence** (default): a short movement of your whole hand, recorded like a clip:
+  open palm → fist → open palm, a wave, turning your hand over, counting 1-2-3, pinch-and-pull.
+  Recording starts when your hand moves and stops after ~0.6 s of stillness (max 5 s). Each take
+  replays as a looping stick figure so you can check it, and you can redo a single take.
+  Choose "After arming" or "Any time". Built-in gestures that look like the start of your
+  sequence wait briefly so they don't fire halfway through it.
+- **Hand pose**: a still pose (e.g. 🤘).
+- **Motion**: a shape you draw with your index fingertip after arming (Z, ✓, star…).
+
+You record each one three times; Skynet sets the match threshold from how consistent your takes
+are and warns if it's a plain pose, a plain swipe, or too close to another gesture. Then pick what
+it does, everywhere or per app. Debug → Gestures shows the best match, distance vs threshold and
+margin, so you can tune it. Sequences are matched only for the hand you recorded with.
 
 ## Voice
 
