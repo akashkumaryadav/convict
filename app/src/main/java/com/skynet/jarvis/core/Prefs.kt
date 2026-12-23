@@ -24,6 +24,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("gesture_mirrored", true)
         set(v) = sp.edit().putBoolean("gesture_mirrored", v).apply()
 
+    /** Gesture sensitivity: 0 = strict (fewer accidents), 1 = normal, 2 = relaxed. See GestureConfig.forSensitivity. */
+    var gestureSensitivity: Int
+        get() = sp.getInt("gesture_sensitivity", 1).coerceIn(0, 2)
+        set(v) = sp.edit().putInt("gesture_sensitivity", v.coerceIn(0, 2)).apply()
+
     /** Optional preferred UPI app package (e.g. com.phonepe.app). Empty = system chooser/default. */
     var upiPackage: String
         get() = sp.getString("upi_pkg", "")!!

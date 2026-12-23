@@ -236,6 +236,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         text("Gesture direction", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("Normal", "Flipped"), if (g.prefs.gestureMirrored) 0 else 1) { g.prefs.gestureMirrored = it == 0 }
         muted("Flip if swipes or the volume knob feel reversed (restart gesture mode).")
+        pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
         text("Cloud speech fallback", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("Off — on-device only", "Allow Google cloud"), if (g.prefs.allowCloudSpeech) 1 else 0) { i ->
             if (i == 1 && !g.prefs.allowCloudSpeech) {

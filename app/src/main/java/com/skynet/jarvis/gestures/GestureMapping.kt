@@ -1,0 +1,159 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
+package com.skynet.jarvis.gestures
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * What a gesture can do. Built-ins need no other code; [COMMAND] runs any phrase through the normal
+ * command pipeline (FastParser → on-device LLM → RuleEngine), so every app/action is reachable
+ * without hardcoding.
+ *
+ * @param screen acts on whatever app is in front (needs Skynet's Accessibility service)
+ * @param rotary sensible for a knob (fires once per 15° step)
+ */
+enum class TargetType(val label: String, val screen: Boolean = false, val rotary: Boolean = false) {
+    NONE("Do nothing"),
+    SMART_NEXT("Next — smart (track / reel / page / swipe)", screen = true, rotary = true),
+    SMART_PREVIOUS("Previous — smart (track / reel / page / Back)", screen = true, rotary = true),
+    BACK("Back", screen = true),
+    HOME("Home", screen = true),
+    RECENTS("Recent apps", screen = true),
+    NOTIFICATIONS("Notification shade", screen = true),
+    QUICK_SETTINGS("Quick settings", screen = true),
+    SCROLL_DOWN("Scroll down / next reel (swipe screen up)", screen = true, rotary = true),
+    SCROLL_UP("Scroll up / previous reel (swipe screen down)", screen = true, rotary = true),
+    SWIPE_SCREEN_LEFT("Swipe screen left (next page)", screen = true, rotary = true),
+    SWIPE_SCREEN_RIGHT("Swipe screen right (previous page)", screen = true, rotary = true),
+    VOLUME_UP("Volume up", rotary = true),
+    VOLUME_DOWN("Volume down", rotary = true),
+    MUTE_TOGGLE("Mute / unmute"),
+    MEDIA_PLAY_PAUSE("Media play / pause"),
+    MEDIA_NEXT("Media next track", rotary = true),
+    MEDIA_PREVIOUS("Media previous track", rotary = true),
+    SCREENSHOT("Screenshot", screen = true),
+    LOCK_SCREEN("Lock screen", screen = true),
+    CONFIRM_PENDING("Confirm pending action"),
+    CANCEL_PENDING("Cancel pending action"),
+    DISARM("Disarm gestures"),
+    STOP_GESTURES("Stop gesture mode"),
+    COMMAND("Run a command…", screen = true),
+}
+
+data class GestureTarget(val type: TargetType, val command: String? = null) {
+    val label: String get() = if (type == TargetType.COMMAND) "Run “${command.orEmpty()}”" else type.label
+
+    fun encode(): String = if (type == TargetType.COMMAND) "COMMAND:${command.orEmpty()}" else type.name
+
+    companion object {
+        val NONE = GestureTarget(TargetType.NONE)
+        fun of(t: TargetType) = GestureTarget(t)
+        fun command(text: String) = GestureTarget(TargetType.COMMAND, text.trim())
+
+        /** Unknown names (from a newer/older build) decode to null and are ignored. */
+        fun decode(s: String): GestureTarget? {
+            if (s.startsWith("COMMAND:")) return s.removePrefix("COMMAND:").trim().takeIf { it.isNotEmpty() }?.let(::command)
+            return TargetType.entries.firstOrNull { it.name == s }?.takeIf { it != TargetType.COMMAND }?.let(::of)
+        }
+    }
+}
+
+/** Where a resolved mapping came from — per-app override beats global beats built-in default. */
+enum class MapScope { APP, GLOBAL, DEFAULT }
+
+data class Resolved(val target: GestureTarget, val scope: MapScope)
+
+/**
+ * Immutable (gesture, scope) → target table. Pure Kotlin: lookups are two hash-map reads, safe to
+ * call per gesture from any thread; edits return a new instance (copy-on-write).
+ */
+class GestureMapping(
+    val global: Map<GestureKind, GestureTarget> = emptyMap(),
+    val apps: Map<String, Map<GestureKind, GestureTarget>> = emptyMap(),
+) {
+    fun resolve(kind: GestureKind, pkg: String?): Resolved {
+        if (pkg != null) apps[pkg]?.get(kind)?.let { return Resolved(it, MapScope.APP) }
+        global[kind]?.let { return Resolved(it, MapScope.GLOBAL) }
+        return Resolved(DEFAULTS[kind] ?: GestureTarget.NONE, MapScope.DEFAULT)
+    }
+
+    /** Explicit entry at a scope (null pkg = global), or null if that scope doesn't set it. */
+    fun at(pkg: String?, kind: GestureKind): GestureTarget? = if (pkg == null) global[kind] else apps[pkg]?.get(kind)
+
+    /** Set (or with a null [target], clear) one entry. Null [pkg] = global. */
+    fun with(pkg: String?, kind: GestureKind, target: GestureTarget?): GestureMapping {
+        fun edit(m: Map<GestureKind, GestureTarget>) = if (target == null) m - kind else m + (kind to target)
+        return if (pkg == null) GestureMapping(edit(global), apps)
+        else {
+            val next = edit(apps[pkg].orEmpty())
+            GestureMapping(global, if (next.isEmpty()) apps - pkg else apps + (pkg to next))
+        }
+    }
+
+    /** Drop every entry at a scope (null pkg = global). */
+    fun resetScope(pkg: String?): GestureMapping = if (pkg == null) GestureMapping(emptyMap(), apps) else GestureMapping(global, apps - pkg)
+
+    /** Every command phrase in use (for pre-analysis). */
+    fun commands(): Set<String> =
+        (global.values + apps.values.flatMap { it.values }).mapNotNull { if (it.type == TargetType.COMMAND) it.command else null }.toSet()
+
+    fun toJson(): String = buildJsonObject {
+        put("v", JsonPrimitive(1))
+        put("global", encodeMap(global))
+        put("apps", buildJsonObject { apps.forEach { (pkg, m) -> put(pkg, encodeMap(m)) } })
+    }.toString()
+
+    override fun equals(other: Any?) = other is GestureMapping && other.global == global && other.apps == apps
+    override fun hashCode() = global.hashCode() * 31 + apps.hashCode()
+
+    companion object {
+        /** Reproduces the original fixed behaviour, plus sensible picks for the newer gestures. */
+        val DEFAULTS: Map<GestureKind, GestureTarget> = mapOf(
+            GestureKind.SWIPE_LEFT to GestureTarget.of(TargetType.SMART_NEXT),
+            GestureKind.SWIPE_RIGHT to GestureTarget.of(TargetType.SMART_PREVIOUS),
+            GestureKind.SWIPE_UP to GestureTarget.of(TargetType.SCROLL_DOWN),
+            GestureKind.SWIPE_DOWN to GestureTarget.of(TargetType.SCROLL_UP),
+            GestureKind.KNOB_CW to GestureTarget.of(TargetType.VOLUME_UP),
+            GestureKind.KNOB_CCW to GestureTarget.of(TargetType.VOLUME_DOWN),
+            GestureKind.PINCH to GestureTarget.of(TargetType.MEDIA_PLAY_PAUSE),
+            GestureKind.POINT to GestureTarget.NONE,
+            GestureKind.V_SIGN to GestureTarget.of(TargetType.SCREENSHOT),
+            GestureKind.THUMBS_UP to GestureTarget.of(TargetType.CONFIRM_PENDING),
+            GestureKind.THUMBS_DOWN to GestureTarget.of(TargetType.CANCEL_PENDING),
+            GestureKind.FIST to GestureTarget.of(TargetType.STOP_GESTURES),
+        )
+
+        private fun encodeMap(m: Map<GestureKind, GestureTarget>): JsonObject =
+            buildJsonObject { m.forEach { (k, t) -> put(k.name, JsonPrimitive(t.encode())) } }
+
+        private fun decodeMap(o: JsonObject?): Map<GestureKind, GestureTarget> {
+            if (o == null) return emptyMap()
+            return buildMap {
+                o.forEach { (k, v) ->
+                    val kind = GestureKind.entries.firstOrNull { it.name == k } ?: return@forEach
+                    val t = runCatching { GestureTarget.decode(v.jsonPrimitive.content) }.getOrNull() ?: return@forEach
+                    put(kind, t)
+                }
+            }
+        }
+
+        /** Tolerant: corrupt or unknown content yields defaults rather than a crash. */
+        fun fromJson(s: String?): GestureMapping {
+            if (s.isNullOrBlank()) return GestureMapping()
+            return runCatching {
+                val root = Json.parseToJsonElement(s).jsonObject
+                val apps = (root["apps"] as? JsonObject)?.mapNotNull { (pkg, m) ->
+                    decodeMap(m as? JsonObject).takeIf { it.isNotEmpty() }?.let { pkg to it }
+                }?.toMap().orEmpty()
+                GestureMapping(decodeMap(root["global"] as? JsonObject), apps)
+            }.getOrElse { GestureMapping() }
+        }
+    }
+}
