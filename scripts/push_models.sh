@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
 # Pushes downloaded models to the phone (USB debugging on, app installed & opened once).
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,6 +1,16 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.core
 
 import android.app.Application
+import com.skynet.jarvis.audit.AccessWatcher
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.AuditDatabase
+import com.skynet.jarvis.net.NetConsent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class JarvisApp : Application() {
     lateinit var graph: Graph
@@ -11,6 +21,9 @@ class JarvisApp : Application() {
         instance = this
         Notifications.createChannels(this)
         graph = Graph(this)
+        Audit.init(this, AuditDatabase.get(this).dao(), graph.scope)
+        AccessWatcher.install(this) // Android reports every private-data access by this app
+        graph.scope.launch { delay(5_000); NetConsent.checkTraffic(graph.netLog) }
     }
 
     companion object {

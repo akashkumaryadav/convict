@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.core
 
 import android.content.Context
@@ -29,6 +33,11 @@ class Prefs(context: Context) {
     var hfToken: String
         get() = sp.getString("hf_token", "")!!
         set(v) = sp.edit().putString("hf_token", v.trim()).apply()
+
+    /** Off by default: if on-device recognition is missing, allow Google's cloud recognizer (audio leaves the phone). */
+    var allowCloudSpeech: Boolean
+        get() = sp.getBoolean("allow_cloud_speech", false)
+        set(v) = sp.edit().putBoolean("allow_cloud_speech", v).apply()
 
     /** Display name of the installed LLM. */
     var llmName: String

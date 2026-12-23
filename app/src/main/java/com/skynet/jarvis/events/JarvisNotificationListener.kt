@@ -1,5 +1,11 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.events
 
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
@@ -69,6 +75,10 @@ object ReplyCache {
 /** Sees every notification: WhatsApp/SMS messages (→ rules) and UPI/bank alerts (→ ledger). */
 class JarvisNotificationListener : NotificationListenerService() {
 
+    private fun appName(pkg: String) = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
+
     private val recent = ConcurrentHashMap<String, Long>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -90,11 +100,13 @@ class JarvisNotificationListener : NotificationListenerService() {
         val graph = JarvisApp.graph
         when (sbn.packageName) {
             in MessagingApps.all -> {
+                Audit.record(Category.NOTIFICATIONS, "Read a message notification", "${appName(sbn.packageName)} · from $title")
                 n.actions?.firstOrNull { it.remoteInputs?.isNotEmpty() == true }
                     ?.let { ReplyCache.put(sbn.key, title, it) }
                 graph.events.emit(Event.NotificationPosted(sbn.packageName, title, text, sbn.key))
             }
-            in PaymentApps.all -> graph.scope.launch { graph.finance.ingest("$title. $text", sbn.packageName) }
+            in PaymentApps.all -> graph.scope.launch {
+                Audit.record(Category.NOTIFICATIONS, "Read a payment notification", appName(sbn.packageName)); graph.finance.ingest("$title. $text", sbn.packageName) }
         }
     }
 }

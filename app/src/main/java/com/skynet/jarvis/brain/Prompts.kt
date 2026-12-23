@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.brain
 
 import java.time.LocalDateTime
@@ -38,6 +42,7 @@ Schema:
  "once": true if it should run only one time,
  "validFor": "today" | "tomorrow" | "week" | null}
 
+A plain command with no "if/when/every" is ALWAYS trigger "now". "message X ..." means SEND to X now, not wait for X's message.
 Categories: food, groceries, travel, shopping, bills, entertainment, health, other.
 Now: $now. Saved contacts: $contacts. Saved places: $places.
 
@@ -56,6 +61,10 @@ User: if Neha asks about dinner, tell her politely I'm busy tonight
 {"description":"If Neha messages about dinner, I'll politely say you're busy tonight","trigger":{"type":"message","app":"any","from":"neha","contains":"dinner"},"actions":[{"type":"reply","instruction":"politely say I'm busy tonight"}],"once":true,"validFor":"today"}
 User: alert me if I spend more than 3000 on food this week
 {"description":"I'll alert you when food spending this week crosses ₹3000","trigger":{"type":"spend","over":3000,"period":"week","category":"food"},"actions":[{"type":"speak","text":"Heads up, food spending this week crossed 3000 rupees"}],"once":false}
+User: message Vishwa that I reached home
+{"description":"Sending Vishwa \"I reached home\"","trigger":{"type":"now"},"actions":[{"type":"send","to":["vishwa"],"text":"I reached home","vary":false}],"once":true}
+User: open youtube and turn the volume up
+{"description":"Opening YouTube and turning the volume up","trigger":{"type":"now"},"actions":[{"type":"open_app","name":"YouTube"},{"type":"volume","steps":2}],"once":true}
 User: boss ka message aaye to mujhe bata dena
 {"description":"बॉस का मैसेज आते ही बता दूँगा","trigger":{"type":"message","app":"any","from":"boss"},"actions":[{"type":"speak","text":"Boss ka message aaya hai"}],"once":false}
 

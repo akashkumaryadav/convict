@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.gestures
 
 import android.content.Context
@@ -8,6 +12,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -15,6 +20,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
@@ -33,8 +40,14 @@ class HandTracker(
     private val owner: LifecycleOwner,
     private val preview: Preview.SurfaceProvider? = null,
     private val throttleIdle: Boolean = true,
+    private val feature: String = "Gesture mode",
+    private val onStatus: (String) -> Unit = {},
     private val onHand: (List<P>?, Long) -> Unit,
 ) {
+    private val bound = mutableListOf<UseCase>()
+    @Volatile private var closed = false
+    @Volatile var frames = 0L
+        private set
     private val exec = Executors.newSingleThreadExecutor()
     private var landmarker: HandLandmarker? = null
     private var provider: ProcessCameraProvider? = null
@@ -65,8 +78,11 @@ class HandTracker(
             .recoverCatching { Log.w("Skynet", "GPU delegate failed, using CPU", it); build(Delegate.CPU) }
             .getOrElse { Log.e("Skynet", "hand landmarker unavailable", it); return false }
 
+        Audit.expect(Category.CAMERA, feature)
+        onStatus("Opening front camera…")
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
+            if (closed) return@addListener
             val p = future.get().also { provider = it }
             val fourByThree = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
@@ -78,13 +94,16 @@ class HandTracker(
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .build()
             analysis.setAnalyzer(exec, ::analyze)
-            p.unbindAll()
-            if (preview != null) {
-                val pv = Preview.Builder().setResolutionSelector(fourByThree).build().also { it.setSurfaceProvider(preview) }
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, pv, analysis)
-            } else {
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+            val cases = buildList {
+                if (preview != null) add(Preview.Builder().setResolutionSelector(fourByThree).build().also { it.setSurfaceProvider(preview) })
+                add(analysis)
             }
+            runCatching {
+                // Only our own use cases — never unbindAll(), which would kill another screen's camera.
+                p.bindToLifecycle(owner, CameraSelector.DEFAULT_FRONT_CAMERA, *cases.toTypedArray())
+                bound += cases
+            }.onSuccess { onStatus("Camera on — waiting for frames…") }
+             .onFailure { Log.e("Skynet", "camera bind failed", it); onStatus("Camera failed: ${it.message}") }
         }, ContextCompat.getMainExecutor(ctx))
         return true
     }
@@ -93,6 +112,7 @@ class HandTracker(
         img.use {
             val lm = landmarker ?: return
             frame++
+            frames++
             val now = SystemClock.uptimeMillis()
             val idle = now - lastHandAt > 2000
             if (throttleIdle && idle && frame % 6 != 0L) return // ~5 fps scan while idle
@@ -116,7 +136,11 @@ class HandTracker(
 
     /** Call on the main thread. */
     fun close() {
-        runCatching { provider?.unbindAll() }
+        if (closed) return
+        closed = true
+        runCatching { provider?.unbind(*bound.toTypedArray()) }
+        bound.clear()
+        Audit.unexpect(Category.CAMERA, feature)
         exec.execute {
             landmarker?.close()
             landmarker = null

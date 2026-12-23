@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.core
 
 import android.util.Log
@@ -8,7 +12,7 @@ import kotlinx.coroutines.flow.update
 
 /**
  * In-memory ring buffer of what Skynet is doing, shown live in Debug → Log.
- * Tags: VOICE, BRAIN, EVENT, RULE, ACTION, GESTURE, NET. Never persisted, never leaves the phone.
+ * Tags: VOICE, BRAIN, EVENT, RULE, ACTION, GESTURE, NET, ACCESS. Never persisted, never leaves the phone.
  */
 object DebugLog {
     data class Entry(val time: Long, val tag: String, val msg: String)

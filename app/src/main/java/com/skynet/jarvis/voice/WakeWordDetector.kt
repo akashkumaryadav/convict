@@ -1,3 +1,7 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
 package com.skynet.jarvis.voice
 
 import android.content.Context
@@ -44,6 +48,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
         val m = model ?: return
         runCatching {
             val rec = Recognizer(m, 16000f, """["$WORD", "[unk]"]""")
+            com.skynet.jarvis.audit.Audit.expect(com.skynet.jarvis.audit.Category.MICROPHONE, "Wake word")
             service = SpeechService(rec, 16000f).also { it.startListening(this) }
         }.onFailure { Log.e("Skynet", "wake word start failed", it) }
     }
@@ -53,6 +58,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
             it.stop()
             it.shutdown()
         }
+        if (service != null) com.skynet.jarvis.audit.Audit.unexpect(com.skynet.jarvis.audit.Category.MICROPHONE, "Wake word")
         service = null
     }
 
