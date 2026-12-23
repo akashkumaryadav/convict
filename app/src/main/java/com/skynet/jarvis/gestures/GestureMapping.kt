@@ -77,6 +77,9 @@ data class Resolved(val target: GestureTarget, val scope: MapScope)
 class GestureMapping(
     val global: Map<GestureKind, GestureTarget> = emptyMap(),
     val apps: Map<String, Map<GestureKind, GestureTarget>> = emptyMap(),
+    /** Recorded gestures (by [CustomGesture.id]) — same rules: app beats global; unset = do nothing. */
+    val customGlobal: Map<String, GestureTarget> = emptyMap(),
+    val customApps: Map<String, Map<String, GestureTarget>> = emptyMap(),
 ) {
     fun resolve(kind: GestureKind, pkg: String?): Resolved {
         if (pkg != null) apps[pkg]?.get(kind)?.let { return Resolved(it, MapScope.APP) }
@@ -84,34 +87,65 @@ class GestureMapping(
         return Resolved(DEFAULTS[kind] ?: GestureTarget.NONE, MapScope.DEFAULT)
     }
 
+    fun resolveCustom(id: String, pkg: String?): Resolved {
+        if (pkg != null) customApps[pkg]?.get(id)?.let { return Resolved(it, MapScope.APP) }
+        customGlobal[id]?.let { return Resolved(it, MapScope.GLOBAL) }
+        return Resolved(GestureTarget.NONE, MapScope.DEFAULT)
+    }
+
+    fun atCustom(pkg: String?, id: String): GestureTarget? = if (pkg == null) customGlobal[id] else customApps[pkg]?.get(id)
+
+    fun withCustom(pkg: String?, id: String, target: GestureTarget?): GestureMapping {
+        fun edit(m: Map<String, GestureTarget>) = if (target == null) m - id else m + (id to target)
+        return if (pkg == null) GestureMapping(global, apps, edit(customGlobal), customApps)
+        else {
+            val next = edit(customApps[pkg].orEmpty())
+            GestureMapping(global, apps, customGlobal, if (next.isEmpty()) customApps - pkg else customApps + (pkg to next))
+        }
+    }
+
+    /** Forget a deleted recorded gesture everywhere. */
+    fun withoutCustom(id: String): GestureMapping = GestureMapping(
+        global, apps, customGlobal - id,
+        customApps.mapValues { it.value - id }.filterValues { it.isNotEmpty() },
+    )
+
+    /** Every app that has its own choices (built-in or recorded gestures). */
+    val appScopes: Set<String> get() = apps.keys + customApps.keys
+
     /** Explicit entry at a scope (null pkg = global), or null if that scope doesn't set it. */
     fun at(pkg: String?, kind: GestureKind): GestureTarget? = if (pkg == null) global[kind] else apps[pkg]?.get(kind)
 
     /** Set (or with a null [target], clear) one entry. Null [pkg] = global. */
     fun with(pkg: String?, kind: GestureKind, target: GestureTarget?): GestureMapping {
         fun edit(m: Map<GestureKind, GestureTarget>) = if (target == null) m - kind else m + (kind to target)
-        return if (pkg == null) GestureMapping(edit(global), apps)
+        return if (pkg == null) GestureMapping(edit(global), apps, customGlobal, customApps)
         else {
             val next = edit(apps[pkg].orEmpty())
-            GestureMapping(global, if (next.isEmpty()) apps - pkg else apps + (pkg to next))
+            GestureMapping(global, if (next.isEmpty()) apps - pkg else apps + (pkg to next), customGlobal, customApps)
         }
     }
 
     /** Drop every entry at a scope (null pkg = global). */
-    fun resetScope(pkg: String?): GestureMapping = if (pkg == null) GestureMapping(emptyMap(), apps) else GestureMapping(global, apps - pkg)
+    fun resetScope(pkg: String?): GestureMapping =
+        if (pkg == null) GestureMapping(emptyMap(), apps, emptyMap(), customApps)
+        else GestureMapping(global, apps - pkg, customGlobal, customApps - pkg)
 
     /** Every command phrase in use (for pre-analysis). */
     fun commands(): Set<String> =
-        (global.values + apps.values.flatMap { it.values }).mapNotNull { if (it.type == TargetType.COMMAND) it.command else null }.toSet()
+        (global.values + apps.values.flatMap { it.values } + customGlobal.values + customApps.values.flatMap { it.values }).mapNotNull { if (it.type == TargetType.COMMAND) it.command else null }.toSet()
 
     fun toJson(): String = buildJsonObject {
         put("v", JsonPrimitive(1))
         put("global", encodeMap(global))
         put("apps", buildJsonObject { apps.forEach { (pkg, m) -> put(pkg, encodeMap(m)) } })
+        if (customGlobal.isNotEmpty()) put("custom", encodeCustom(customGlobal))
+        if (customApps.isNotEmpty()) put("customApps", buildJsonObject { customApps.forEach { (pkg, m) -> put(pkg, encodeCustom(m)) } })
     }.toString()
 
-    override fun equals(other: Any?) = other is GestureMapping && other.global == global && other.apps == apps
-    override fun hashCode() = global.hashCode() * 31 + apps.hashCode()
+    override fun equals(other: Any?) = other is GestureMapping && other.global == global && other.apps == apps &&
+        other.customGlobal == customGlobal && other.customApps == customApps
+    override fun hashCode() = ((global.hashCode() * 31 + apps.hashCode()) * 31 + customGlobal.hashCode()) * 31 + customApps.hashCode()
 
     companion object {
         /** Reproduces the original fixed behaviour, plus sensible picks for the newer gestures. */
@@ -133,6 +167,13 @@ class GestureMapping(
         private fun encodeMap(m: Map<GestureKind, GestureTarget>): JsonObject =
             buildJsonObject { m.forEach { (k, t) -> put(k.name, JsonPrimitive(t.encode())) } }
 
+        private fun encodeCustom(m: Map<String, GestureTarget>): JsonObject =
+            buildJsonObject { m.forEach { (k, t) -> put(k, JsonPrimitive(t.encode())) } }
+
+        private fun decodeCustom(o: JsonObject?): Map<String, GestureTarget> = buildMap {
+            o?.forEach { (k, v) -> runCatching { GestureTarget.decode(v.jsonPrimitive.content) }.getOrNull()?.let { put(k, it) } }
+        }
+
         private fun decodeMap(o: JsonObject?): Map<GestureKind, GestureTarget> {
             if (o == null) return emptyMap()
             return buildMap {
@@ -152,7 +193,10 @@ class GestureMapping(
                 val apps = (root["apps"] as? JsonObject)?.mapNotNull { (pkg, m) ->
                     decodeMap(m as? JsonObject).takeIf { it.isNotEmpty() }?.let { pkg to it }
                 }?.toMap().orEmpty()
-                GestureMapping(decodeMap(root["global"] as? JsonObject), apps)
+                val customApps = (root["customApps"] as? JsonObject)?.mapNotNull { (pkg, m) ->
+                    decodeCustom(m as? JsonObject).takeIf { it.isNotEmpty() }?.let { pkg to it }
+                }?.toMap().orEmpty()
+                GestureMapping(decodeMap(root["global"] as? JsonObject), apps, decodeCustom(root["custom"] as? JsonObject), customApps)
             }.getOrElse { GestureMapping() }
         }
     }

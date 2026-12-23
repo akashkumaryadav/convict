@@ -60,7 +60,7 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
 
     fun perform(g: Gesture, pkg: String = foregroundApp()) {
         val plan = plan(g, pkg)
-        val name = g.kind?.label ?: "Armed"
+        val name = if (g is Gesture.Custom) "Recorded “${g.name}”" else g.kind?.label ?: "Armed"
         DebugLog.log("GESTURE", "$name in $pkg → ${plan.description}${plan.scope?.let { " [${it.name.lowercase()}]" } ?: ""}")
         if (plan.drivesOtherApp && JarvisAccessibilityService.instance == null) {
             val a11y = com.skynet.jarvis.actions.A11y
@@ -78,12 +78,19 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
     }
 
     fun plan(g: Gesture, pkg: String = foregroundApp()): GesturePlan {
+        if (g is Gesture.Custom) return planCustom(g.id, pkg)
         val kind = g.kind ?: return GesturePlan("Armed (short buzz)") { buzz(30) }
         return plan(kind, pkg)
     }
 
     fun plan(kind: GestureKind, pkg: String = foregroundApp()): GesturePlan {
         val r = GestureMap.resolve(kind, scopePkg(pkg))
+        return planFor(r.target, pkg).copy(target = r.target, scope = r.scope)
+    }
+
+    /** A recorded gesture: per-app override → global → nothing. */
+    fun planCustom(id: String, pkg: String = foregroundApp()): GesturePlan {
+        val r = GestureMap.resolveCustom(id, scopePkg(pkg))
         return planFor(r.target, pkg).copy(target = r.target, scope = r.scope)
     }
 

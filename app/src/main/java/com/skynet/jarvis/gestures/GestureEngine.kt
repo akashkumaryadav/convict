@@ -28,6 +28,8 @@ sealed interface Gesture {
     data object Victory : Gesture
     /** Fist held. */
     data object Exit : Gesture
+    /** A gesture you recorded yourself (see [CustomGesture]); mapped by [id]. */
+    data class Custom(val id: String, val name: String, val motion: Boolean) : Gesture
 }
 
 enum class Dir { LEFT, RIGHT, UP, DOWN }
@@ -82,6 +84,14 @@ val Gesture.kind: GestureKind?
         Gesture.Point -> GestureKind.POINT
         Gesture.Victory -> GestureKind.V_SIGN
         Gesture.Exit -> GestureKind.FIST
+        is Gesture.Custom -> null
+    }
+
+/** Display name of any gesture (built-in label, your own name for a custom one). */
+val Gesture.displayName: String
+    get() = when (this) {
+        is Gesture.Custom -> name
+        else -> kind?.let { "${it.emoji} ${it.label}" } ?: "Armed"
     }
 
 data class GestureConfig(
@@ -109,6 +119,10 @@ data class GestureConfig(
     val mirrored: Boolean = true,
     val openRatio: Float = 1.65f,     // fingertip→wrist / knuckle→wrist above this = finger straight
     val curledRatio: Float = 1.25f,   // below this = finger fully curled
+    val customHoldMs: Long = 400,     // hold a recorded pose this long to fire it
+    val customCooldownMs: Long = 1000, // …then not again (any custom pose) for this long
+    val customMaxDrift: Float = 0.08f, // a recorded pose must be held still (not mid-motion)
+    val customSwipeWaitMs: Long = 1200, // with recorded motions, a swipe waits ≤ this for its stroke to end
 ) {
     companion object {
         /** 0 = strict (fewer accidents), 1 = normal, 2 = relaxed (snappier, easier to trigger). */
@@ -116,11 +130,12 @@ data class GestureConfig(
             0 -> GestureConfig(
                 mirrored = mirrored, armHoldMs = 550, swipeMinDx = 0.28f, swipeMinDy = 0.26f,
                 pinchHoldMs = 180, pointHoldMs = 650, vSignHoldMs = 650, thumbsHoldMs = 700, exitHoldMs = 1500,
+                customHoldMs = 550,
             )
             2 -> GestureConfig(
                 mirrored = mirrored, armHoldMs = 300, swipeMinDx = 0.17f, swipeMinDy = 0.16f, swipeMaxDy = 0.18f,
                 swipeMaxDx = 0.18f, pinchHoldMs = 80, pointHoldMs = 300, vSignHoldMs = 300, thumbsHoldMs = 380,
-                knobStepDeg = 12.0, swipeCooldownMs = 500,
+                knobStepDeg = 12.0, swipeCooldownMs = 500, customHoldMs = 300,
             )
             else -> GestureConfig(mirrored = mirrored)
         }
@@ -181,6 +196,14 @@ data class GestureDiag(
     val knobAccumDeg: Double,
     val swipeDx: Float,
     val swipeDy: Float = 0f,
+    /** Closest recorded pose this frame (null when none recorded / no hand). */
+    val customPose: CustomPoseMatch? = null,
+    /** Why the closest recorded pose can't fire right now (built-in pose wins, needs arming…), or null. */
+    val customBlocked: String? = null,
+    val customHeldMs: Long = 0,
+    /** Last finished stroke's best recorded motion (sticky until the next stroke). */
+    val customMotion: CustomMotionMatch? = null,
+    val strokeActive: Boolean = false,
 )
 
 /**
@@ -197,6 +220,8 @@ data class GestureDiag(
 class GestureEngine(
     private val cfg: GestureConfig = GestureConfig(),
     private val onDiag: ((GestureDiag) -> Unit)? = null,
+    /** Your recorded gestures; read every frame so edits apply live. Empty = zero extra work. */
+    private val customs: () -> CustomLibrary = { CustomLibrary.EMPTY },
     private val emit: (Gesture) -> Unit,
 ) {
     private var pose = Pose.OTHER
@@ -213,6 +238,24 @@ class GestureEngine(
     private var lastSwipe = 0L
 
     @Volatile private var disarmRequested = false
+
+    // Custom poses
+    private var lib: CustomLibrary = CustomLibrary.EMPTY
+    private var cMatch: CustomPoseMatch? = null
+    private var cBlocked: String? = null
+    private var cId: String? = null
+    private var cSince = 0L
+    private var cSeen = 0L
+    private var cFired = false
+    private var cAnchor: P? = null
+    private var cLastFire = -1_000_000L
+    // Custom motions
+    private val strokes = StrokeTracker()
+    private var pendingSwipe: Dir? = null
+    private var pendingAt = 0L
+    private var lastMotion: CustomMotionMatch? = null
+    private var tipAnchor: P? = null
+    private var strokeSpoiled = false
 
     /** Thread-safe: drops the armed state on the next frame (a mapped "Disarm" target calls this). */
     fun disarm() { disarmRequested = true }
@@ -235,6 +278,11 @@ class GestureEngine(
             knobAccumDeg = Math.toDegrees(knobAccum),
             swipeDx = if (two) track.last().second.x - track.first().second.x else 0f,
             swipeDy = if (two) track.last().second.y - track.first().second.y else 0f,
+            customPose = if (ok) cMatch else null,
+            customBlocked = if (ok) cBlocked else null,
+            customHeldMs = if (ok && cId != null) t - cSince else 0,
+            customMotion = lastMotion,
+            strokeActive = strokes.moving,
         )
     }
 
@@ -251,11 +299,19 @@ class GestureEngine(
             poseSince = t // an open palm must be held again to re-arm
             poseFired = false
             track.clear()
+            strokes.reset()
+            strokeSpoiled = false
+            pendingSwipe = null
         }
+        lib = customs()
         if (hand == null || hand.size < 21) {
             pose = Pose.OTHER
             lastAngle = null
             track.clear()
+            cMatch = null; cId = null; cBlocked = null
+            // A swipe often ends with the hand leaving the frame: that also ends its stroke.
+            val s = strokes.feed(t, null)
+            if (s != null) strokeEnded(s, t) else flushSwipe(t)
             return
         }
         val p = Poses.classify(hand, cfg)
@@ -265,6 +321,7 @@ class GestureEngine(
             poseSince = t
             poseFired = false
             poseAnchor = wrist
+            tipAnchor = hand[8]
         }
         val armed = t < armedUntil
 
@@ -275,6 +332,11 @@ class GestureEngine(
                 poseAnchor = wrist
                 poseSince = t
             }
+        }
+        // With recorded motions, ☝ / ✌ / pinch must be held still, so drawing with a finger doesn't fire them.
+        if (lib.hasMotions && armed && (p == Pose.POINT || p == Pose.V_SIGN || p == Pose.PINCH)) {
+            val a = tipAnchor
+            if (a == null || CustomMath.dist(a, hand[8]) > cfg.customMaxDrift) { tipAnchor = hand[8]; poseSince = t }
         }
         val held = t - poseSince
 
@@ -293,10 +355,18 @@ class GestureEngine(
         }
         val posesOk = armed || !cfg.requireArmForPoses
         if (posesOk && !poseFired) when {
-            p == Pose.PINCH && held >= cfg.pinchHoldMs -> { fire(Gesture.Pinch, t, true); return }
-            p == Pose.POINT && held >= cfg.pointHoldMs -> { fire(Gesture.Point, t, true); return }
-            p == Pose.V_SIGN && held >= cfg.vSignHoldMs -> { fire(Gesture.Victory, t, true); return }
+            p == Pose.PINCH && held >= cfg.pinchHoldMs -> { fire(Gesture.Pinch, t, true); spoilStroke(); return }
+            p == Pose.POINT && held >= cfg.pointHoldMs -> { fire(Gesture.Point, t, true); spoilStroke(); return }
+            p == Pose.V_SIGN && held >= cfg.vSignHoldMs -> { fire(Gesture.Victory, t, true); spoilStroke(); return }
         }
+        if (lib.hasPoses && customPose(hand, p, armed, t)) return
+        else if (!lib.hasPoses) { cMatch = null; cId = null; cBlocked = null }
+        if (lib.hasMotions && armed && t - armedAt >= cfg.swipeArmGuardMs) {
+            strokeEnded(strokes.feed(t, hand[8]), t)
+        } else if (!armed) {
+            strokes.reset(); strokeSpoiled = false; flushSwipe(t)
+        }
+        if (pendingSwipe != null && t - pendingAt > cfg.customSwipeWaitMs) flushSwipe(t)
         if (!armed) return
 
         // Knob: twist a claw.
@@ -311,6 +381,7 @@ class GestureEngine(
                 while (abs(knobAccum) >= step) {
                     val dir = if (knobAccum > 0) 1 else -1
                     emit(Gesture.Knob(dir))
+                    spoilStroke() // a twist is not a drawn shape
                     knobAccum -= dir * step
                     armedUntil = t + cfg.armedWindowMs
                 }
@@ -339,7 +410,10 @@ class GestureEngine(
                     else -> null
                 }
                 if (dir != null) {
-                    emit(Gesture.Swipe(dir))
+                    // With recorded motions, wait for the stroke to finish: a custom shape that
+                    // matches beats the swipe (a circle contains swipe-like segments).
+                    if (lib.hasMotions) { if (pendingSwipe == null) { pendingSwipe = dir; pendingAt = t } }
+                    else emit(Gesture.Swipe(dir))
                     lastSwipe = t
                     track.clear()
                     armedUntil = t + cfg.armedWindowMs
@@ -348,5 +422,73 @@ class GestureEngine(
         } else {
             track.clear()
         }
+    }
+
+    /**
+     * Recorded static poses. Only considered when the frame is not a built-in pose (built-ins keep
+     * priority: open palm arms, fist exits, …) — and a claw only while disarmed (armed claw = knob).
+     * Hold [GestureConfig.customHoldMs] still, fires once per hold, then a cooldown.
+     * @return true if it fired (the frame is consumed).
+     */
+    private fun customPose(hand: List<P>, p: Pose, armed: Boolean, t: Long): Boolean {
+        val m = lib.matchPose(hand)
+        cMatch = m
+        val builtIn = p != Pose.OTHER && !(p == Pose.CLAW && !armed)
+        // Hysteresis: once a pose is being held, allow a little more slack so jitter doesn't reset it.
+        val limit = if (m != null && m.gesture.id == cId) m.threshold * 1.15f else m?.threshold ?: 0f
+        val hit = m != null && !builtIn && m.distance <= limit
+        cBlocked = when {
+            m == null || m.distance > limit -> null
+            builtIn -> "built-in ${p.name} wins"
+            m.gesture.needsArm && !armed -> "needs arming"
+            else -> null
+        }
+        if (!hit) {
+            if (t - cSeen > CUSTOM_DROPOUT_MS) { cId = null; cFired = false }
+            return false
+        }
+        val g = m!!.gesture
+        val wrist = hand[0]
+        if (g.id != cId) {
+            cId = g.id; cSince = t; cFired = false; cAnchor = wrist
+        } else {
+            val a = cAnchor
+            if (a == null || CustomMath.dist(a, wrist) > cfg.customMaxDrift) { cAnchor = wrist; cSince = t }
+        }
+        cSeen = t
+        if (cFired || t - cSince < cfg.customHoldMs || t - cLastFire < cfg.customCooldownMs) return false
+        if (g.needsArm && !armed) return false
+        cFired = true
+        cLastFire = t
+        if (armed) armedUntil = t + cfg.armedWindowMs
+        emit(Gesture.Custom(g.id, g.name, motion = false))
+        return true
+    }
+
+    /** A fingertip stroke finished (or the hand left): recorded motion beats a pending swipe. */
+    private fun strokeEnded(s: Stroke?, t: Long) {
+        if (s == null) return
+        val spoiled = strokeSpoiled
+        strokeSpoiled = false
+        val m = if (spoiled) null else lib.matchMotion(s)
+        if (m != null) lastMotion = m
+        if (m != null && m.matches) {
+            pendingSwipe = null
+            armedUntil = t + cfg.armedWindowMs
+            emit(Gesture.Custom(m.gesture.id, m.gesture.name, motion = true))
+        } else flushSwipe(t)
+    }
+
+    private fun spoilStroke() { if (strokes.moving) strokeSpoiled = true }
+
+    private fun flushSwipe(t: Long) {
+        val d = pendingSwipe ?: return
+        pendingSwipe = null
+        emit(Gesture.Swipe(d))
+        if (t < armedUntil) armedUntil = t + cfg.armedWindowMs
+    }
+
+    private companion object {
+        const val CUSTOM_DROPOUT_MS = 150L
     }
 }
