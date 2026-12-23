@@ -78,6 +78,11 @@ class ActionExecutor(
                     it?.let(out::add)
                 }
                 .onFailure {
+                    if (it is StepFailed) { // expected (e.g. unknown contact): say it plainly, as before
+                        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${it.message}")
+                        out += Lang.t(ac.lang, it.en, it.hi)
+                        return@onFailure
+                    }
                     Log.e("Skynet", "action failed: $a", it)
                     DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${it.message}")
                     val msg = "Couldn't ${Describe.action(a)}: ${it.message}"
@@ -104,6 +109,9 @@ class ActionExecutor(
         r
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
+    } catch (e: StepFailed) {
+        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${e.message}")
+        StepResult(false, Lang.t(ac.lang, e.en, e.hi))
     } catch (e: Throwable) {
         Log.e("Skynet", "step failed: $a", e)
         DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${e.message}")
@@ -206,7 +214,7 @@ class ActionExecutor(
     @SuppressLint("MissingPermission")
     private suspend fun call(who: String, ac: ActionContext): String {
         val c = memory.resolve(who)
-            ?: return Lang.t(ac.lang, "I couldn't find $who in your contacts.", "$who कॉन्टैक्ट्स में नहीं मिला।")
+            ?: throw StepFailed("I couldn't find $who in your contacts.", "$who कॉन्टैक्ट्स में नहीं मिला।")
         Audit.record(Category.OUTBOUND, "Placed a call", "to ${c.name}", dedupeMs = 0)
         ctx.getSystemService(TelecomManager::class.java)
             .placeCall(Uri.fromParts("tel", c.phone, null), Bundle())
@@ -215,7 +223,7 @@ class ActionExecutor(
 
     private suspend fun send(a: Action.SendMessage, ac: ActionContext): String? {
         val targets = a.to.mapNotNull { memory.resolve(it) }
-        if (targets.isEmpty()) return Lang.t(ac.lang, "I couldn't find those contacts.", "वो कॉन्टैक्ट्स नहीं मिले।")
+        if (targets.isEmpty()) throw StepFailed("I couldn't find those contacts.", "वो कॉन्टैक्ट्स नहीं मिले।")
 
         // Personalise up front so the WhatsApp UI part runs back-to-back.
         val messages = targets.map { c ->
@@ -299,3 +307,6 @@ class ActionExecutor(
             "$pHi कुल $total रुपये खर्च हुए। सबसे ज़्यादा: $top।")
     }
 }
+
+/** An expected, explainable failure (e.g. contact not found): stops a chain and is spoken as-is. */
+class StepFailed(val en: String, val hi: String) : Exception(en)
