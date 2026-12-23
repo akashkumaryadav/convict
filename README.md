@@ -116,6 +116,23 @@ wait for the beep, and speak.
   you), so the next command needs no "Convict". Say "that's all" / "bas" / "thank you" to end it.
   "it", "there" and "that app" refer to what you just did. Toggle it in Setup → Preferences.
 
+## Your own gestures
+
+Debug → Gestures → **Edit gesture map** → **Record new gesture**. Record a still hand pose
+(e.g. 🤘) or a shape you draw in the air with your index finger after arming (circle, Z, ✓).
+You record it three times; Skynet warns if it's too close to a built-in gesture. Then pick what it
+does, everywhere or per app. Use the Debug readout (distance vs threshold) to tune sensitivity.
+
+## Voice
+
+Setup → **Voice**: pick the speech engine and the best installed on-device voice for English and
+Hindi, with preview, speed and pitch. Voices that need the internet are never used. For a much
+more human voice, download the optional **neural voice** (Piper via sherpa-onnx, runs on the
+phone; ~39 MB engine + ~21 MB per voice, consent-gated and checksum-verified). Replies are short
+and varied; Setup → Preferences → "Speak confirmations" controls how chatty quick actions are.
+Licences: the downloaded engine includes espeak-ng (GPL-3.0); the Hindi Piper voices are
+CC BY-NC-SA 4.0 (personal use). Neither is bundled in the APK.
+
 ## Battery
 
 Skynet doesn't run everything at once (Setup → **Battery**):

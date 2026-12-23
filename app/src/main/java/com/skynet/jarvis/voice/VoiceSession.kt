@@ -66,7 +66,8 @@ class VoiceSession(
                 } else {
                     if (!canFollowUp(turn)) return
                     conversationOpen = true
-                    tone.startTone(ToneGenerator.TONE_SUP_PIP, 70) // subtle "still listening" cue
+                    // Subtle "still listening" cue — unless a silent confirmation already played its own tone.
+                    if (!lastReplyWasTone) tone.startTone(ToneGenerator.TONE_SUP_PIP, 70)
                     DebugLog.log("VOICE", "conversation open (turn ${turn + 1}, ${prefs.conversationWindowMs / 1000}s window) · $session")
                     heard = listenWindow(prefs.conversationWindowMs)
                     if (heard.isNullOrBlank()) {
@@ -98,6 +99,7 @@ class VoiceSession(
                 }
                 DebugLog.log("VOICE", "reply: \"$reply\"")
                 Perf.mark("reply ready")
+                lastReplyWasTone = reply.isBlank()
                 speakThenSettle(reply)
                 Perf.end(if (followUp) "follow-up turn done" else "turn done")
                 if (!prefs.conversationMode) return
@@ -149,6 +151,7 @@ class VoiceSession(
     }
 
     private var focus: android.media.AudioFocusRequest? = null
+    private var lastReplyWasTone = false
 
     private fun duckMedia() {
         val am = audio ?: return
