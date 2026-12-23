@@ -200,4 +200,16 @@ class Prefs(context: Context) {
     var quietEndMin: Int
         get() = sp.getInt("quiet_end_min", 7 * 60).coerceIn(0, 1439)
         set(v) = sp.edit().putInt("quiet_end_min", v.coerceIn(0, 1439)).apply()
+
+    // ── Live task card / lock screen (agent/) ──
+
+    /** Floating live task card over other apps while a command runs (the notification shows either way). */
+    var taskCard: Boolean
+        get() = sp.getBoolean("task_card", true)
+        set(v) = sp.edit().putBoolean("task_card", v).apply()
+
+    /** Wake word / Talk while locked: show the lock-screen panel (sensitive commands still ask you to unlock). */
+    var lockScreenPanel: Boolean
+        get() = sp.getBoolean("lock_screen_panel", true)
+        set(v) = sp.edit().putBoolean("lock_screen_panel", v).apply()
 }

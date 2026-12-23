@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.skynet.jarvis.agent.TaskOverlay
 import kotlinx.coroutines.delay
 
 /**
@@ -35,26 +36,38 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString() ?: return
-            // Ignore the notification shade / keyboard popping over the real app.
-            if (!isOverlayPackage(pkg)) foregroundPackage = pkg
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val pkg = event.packageName?.toString() ?: return
+                // Ignore the notification shade / keyboard popping over the real app, and our own task card.
+                if (!isOverlayPackage(pkg) && !(pkg == packageName && !isAppWindow(event.windowId))) foregroundPackage = pkg
+            }
+            // Keyboard up/down: keep the live task card above it (only while the card is shown).
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> if (TaskOverlay.showing) TaskOverlay.onWindowsChanged()
         }
     }
 
     /**
      * Root of the window the user is looking at: the active window, unless that is the
-     * notification shade or the keyboard — then the top application window underneath.
+     * notification shade, the keyboard or Skynet's own task card — then the top application window underneath.
      */
     fun appRoot(): AccessibilityNodeInfo? {
         val active = rootInActiveWindow
-        if (active != null && !isOverlayPackage(active.packageName?.toString().orEmpty())) return active
+        if (active != null && !isOverlayPackage(active.packageName?.toString().orEmpty()) && !isOwnOverlay(active)) return active
         return windows.asSequence()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .sortedByDescending { it.layer }
             .mapNotNull { it.root }
-            .firstOrNull() ?: active
+            .firstOrNull { !isOwnOverlay(it) } ?: active?.takeUnless { isOwnOverlay(it) }
     }
+
+    /** A node from one of Skynet's own overlay windows (the live task card): never read or tapped by the agent. */
+    fun isOwnOverlay(node: AccessibilityNodeInfo): Boolean =
+        node.packageName?.toString() == packageName && !isAppWindow(node.windowId)
+
+    private fun isAppWindow(windowId: Int): Boolean =
+        runCatching { windows.firstOrNull { it.id == windowId }?.type }.getOrNull()
+            .let { it == null || it == AccessibilityWindowInfo.TYPE_APPLICATION }
 
     fun globalAction(action: Int, what: String): Boolean =
         performGlobalAction(action).also { Audit.record(Category.ACCESSIBILITY, what, dedupeMs = 2_000) }
@@ -62,16 +75,28 @@ class JarvisAccessibilityService : AccessibilityService() {
     /** Synthetic tap at screen pixels (for elements that don't expose a click action, e.g. web/Compose content). */
     fun tapAt(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
-        return dispatchGesture(
-            GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build(),
-            null, null,
-        )
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build()
+        return dispatchPastCard(g, 60, covered = TaskOverlay.covers(x, y))
+    }
+
+    /**
+     * Synthetic gestures must reach the app, never Skynet's own task card: if the card is in the way,
+     * it is made touch-transparent for the gesture's duration first.
+     */
+    private fun dispatchPastCard(g: GestureDescription, durationMs: Long, covered: Boolean): Boolean {
+        if (!covered) return dispatchGesture(g, null, null)
+        main.post {
+            TaskOverlay.passThrough(durationMs + PASS_THROUGH_EXTRA_MS)
+            main.postDelayed({ dispatchGesture(g, null, null) }, PASS_THROUGH_LEAD_MS)
+        }
+        return true
     }
 
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        main.post { TaskOverlay.onServiceGone() }
         com.skynet.jarvis.core.DebugLog.log("A11Y", "service unbound")
         Audit.record(Category.ACCESSIBILITY, "Accessibility service disconnected", dedupeMs = 0)
         return super.onUnbind(intent)
@@ -79,6 +104,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        TaskOverlay.onServiceGone()
         super.onDestroy()
     }
 
@@ -94,12 +120,10 @@ class JarvisAccessibilityService : AccessibilityService() {
             moveTo(x1 * dm.widthPixels, y1 * dm.heightPixels)
             lineTo(x2 * dm.widthPixels, y2 * dm.heightPixels)
         }
-        dispatchGesture(
-            GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-                .build(),
-            null, null
-        )
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .build()
+        dispatchPastCard(g, durationMs, covered = TaskOverlay.showing)
     }
 
     /** Polls the active window until a matching button appears, then clicks it. */
@@ -147,7 +171,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         return null
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
     companion object {
+        private const val PASS_THROUGH_LEAD_MS = 48L
+        private const val PASS_THROUGH_EXTRA_MS = 300L
+
         fun isOverlayPackage(pkg: String) =
             pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("honeyboard") || pkg.contains("keyboard")
 

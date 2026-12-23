@@ -261,8 +261,14 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                     a.ruleJson?.let { label("Rule JSON"); mono(it, 12) }
                     a.llmRaw?.let { label("Raw model output"); mono(it, 12) }
                     a.rule?.let { rule ->
-                        pop("Execute for real", Style.DANGER, compact = true, bottomDp = 0) {
+                        pop("Execute for real", Style.DANGER, compact = true, bottomDp = if (a.needsConfirmation) 10 else 0) {
                             scope.launch { host.toast(g.router.execute(rule, a.lang)) }
+                        }
+                        if (a.needsConfirmation) {
+                            // Like a voice command that heard no answer: the task card's buttons decide.
+                            pop("Run with card confirmation", Style.SECONDARY, compact = true, bottomDp = 0) {
+                                scope.launch { host.toast(g.router.handle(t) { null }) }
+                            }
                         }
                     }
                 }

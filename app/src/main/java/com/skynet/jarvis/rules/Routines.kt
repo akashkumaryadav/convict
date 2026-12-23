@@ -58,9 +58,7 @@ object Routines {
             val answer = ask(Replies.p.confirm(lang, Describe.rule(rule)))
             if (!Lang.isYes(answer)) return Replies.p.cancelled(lang)
         }
-        Audit.record(Category.OTHER, "Ran routine \"${name(rule)}\"",
-            rule.actions.joinToString(", ") { Describe.action(it) }.take(160), dedupeMs = 0)
-        runCatching { onRoutineRan?.invoke(rule) }
+        noteRan(rule)
         return runSteps(e, rule.actions, lang, session, log = false)
     }
 
@@ -86,6 +84,13 @@ object Routines {
             r.spoken?.let(spoken::add)
         }
         return spoken.joinToString(" ").ifBlank { Replies.p.ack(actions, lang) }
+    }
+
+    /** Audit + habit learning for a routine that is about to run (voice path runs it via CommandRouter). */
+    fun noteRan(rule: Rule) {
+        Audit.record(Category.OTHER, "Ran routine \"${name(rule)}\"",
+            rule.actions.joinToString(", ") { Describe.action(it) }.take(160), dedupeMs = 0)
+        runCatching { onRoutineRan?.invoke(rule) }
     }
 
     /** Engine for UI callers (Rules → Test run, suggestion cards). */

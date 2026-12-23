@@ -138,6 +138,7 @@ class JarvisService : LifecycleService() {
 
     private fun onWake(trigger: String) {
         JarvisApp.graph.llm.warmUp(trigger) // no-op if already resident; overlaps the load with you speaking
+        com.skynet.jarvis.agent.LockScreen.onWake(this, trigger) // locked phone: lock-screen panel
         sessions++
         wake.stop() // the session's recognizer needs the mic
         lifecycleScope.launch {

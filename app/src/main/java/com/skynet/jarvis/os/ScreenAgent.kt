@@ -4,6 +4,9 @@
  */
 package com.skynet.jarvis.os
 
+import com.skynet.jarvis.agent.StepState
+import com.skynet.jarvis.agent.TaskLabels
+import com.skynet.jarvis.agent.TaskTracker
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.brain.LlmBrain
@@ -17,7 +20,11 @@ import kotlinx.coroutines.delay
  * 2. Fallback: observe (compact snapshot) → the on-device LLM picks ONE next operation → execute,
  *    at most [MAX_LLM_STEPS] times. Risky buttons (Send/Pay/Buy/…) are refused unless the goal asked.
  */
-class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
+class ScreenAgent(
+    private val control: AppControl,
+    private val llm: LlmBrain,
+    private val tracker: TaskTracker = TaskTracker.shared,
+) {
 
     suspend fun run(goal: String): Outcome {
         DebugLog.log("SCREEN", "goal: $goal")
@@ -27,17 +34,25 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
         var last: Outcome? = null
         if (steps != null) {
             DebugLog.log("SCREEN", "plan: ${steps.joinToString(" → ") { it.brief() }}")
+            tracker.plan(goal, steps.map(TaskLabels::cmd))
             for ((k, s) in steps.withIndex()) {
+                tracker.planStep(k, StepState.RUNNING)
                 val o = runCatching { exec(s, goal, insideApp = k > 0) }.getOrElse { e ->
-                    if (e is Screen.Unavailable) return Outcome.fail(e.message.orEmpty(), "Accessibility में Skynet चालू करें।")
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    if (e is Screen.Unavailable) {
+                        tracker.planStep(k, StepState.FAILED, "Accessibility is off")
+                        return Outcome.fail(e.message.orEmpty(), "Accessibility में Skynet चालू करें।")
+                    }
                     Outcome.fail("Step failed: ${e.message}", "यह कदम नहीं हो पाया।")
                 }
                 DebugLog.log("SCREEN", "step ${k + 1}/${steps.size} ${s.brief()} → ${if (o.ok) "ok" else "failed: ${o.en}"}")
                 if (!o.ok) {
+                    tracker.planStep(k, StepState.FAILED, o.en)
                     if (o.refused) return o // safety refusal: never let the LLM retry it
                     last = o
                     break
                 }
+                tracker.planStep(k, StepState.DONE)
                 done += s.brief()
                 last = o
                 if (k < steps.size - 1) delay(SETTLE_MS)
@@ -78,6 +93,7 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
             DebugLog.log("SCREEN", "llm step ${k + 1}: ${reply?.lineSequence()?.firstOrNull()?.take(60)} → $op")
             op ?: return Outcome.fail("I couldn't work out the next step.", "अगला कदम समझ नहीं आया।")
             Audit.record(Category.ACCESSIBILITY, "Screen task step", summary(op), dedupeMs = 0)
+            val row = stepLabel(op)?.let(tracker::addStep) ?: -1
             when (op) {
                 is AgentOp.Tap -> {
                     val node = op.index?.let { i -> cap.snap.nodes.getOrNull(i) } ?: op.text?.let { ScreenMatcher.find(cap.snap, it) }
@@ -105,9 +121,21 @@ class ScreenAgent(private val control: AppControl, private val llm: LlmBrain) {
                 AgentOp.Done -> return Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
                 is AgentOp.Fail -> return Outcome.fail("I couldn't finish: ${op.reason}", "पूरा नहीं हो पाया: ${op.reason}")
             }
+            if (row >= 0) tracker.stepDone(row)
             delay(SETTLE_MS)
         }
         return Outcome.fail("I stopped after $MAX_LLM_STEPS steps without finishing.", "$MAX_LLM_STEPS कदमों के बाद रुक गया।")
+    }
+
+    /** Card row for a model-chosen step (null = not worth a row). */
+    private fun stepLabel(op: AgentOp): String? = when (op) {
+        is AgentOp.Tap -> "Tap ${op.text?.let { "“${it.take(30)}”" } ?: "an item"}"
+        is AgentOp.Type -> "Type ${Screen.preview(op.text)}"
+        AgentOp.Enter -> "Press enter"
+        is AgentOp.Scroll -> "Scroll ${op.direction}"
+        AgentOp.Back -> "Go back"
+        is AgentOp.Open -> "Open ${op.app}"
+        AgentOp.Wait, AgentOp.Done, is AgentOp.Fail -> null
     }
 
     private fun summary(op: AgentOp) = when (op) {

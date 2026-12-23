@@ -23,6 +23,7 @@ class JarvisApp : Application() {
         graph = Graph(this)
         Audit.init(this, AuditDatabase.get(this).dao(), graph.scope)
         AccessWatcher.install(this) // Android reports every private-data access by this app
+        com.skynet.jarvis.agent.TaskUi.install(this) // live task card + ongoing notification (idle until a task runs)
         graph.scope.launch { delay(5_000); NetConsent.checkTraffic(graph.netLog) }
     }
 
