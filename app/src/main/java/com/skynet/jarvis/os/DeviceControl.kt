@@ -5,6 +5,7 @@
 package com.skynet.jarvis.os
 
 import android.accessibilityservice.AccessibilityService
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
@@ -41,7 +42,7 @@ class DeviceControl(private val ctx: Context) {
     val systemCommands = listOf(
         "back", "home", "recents", "notifications", "quick_settings", "dismiss_notifications", "screenshot", "lock",
         "power_menu", "split_screen", "flashlight_on", "flashlight_off", "mute", "unmute", "wifi", "bluetooth",
-        "volume_panel", "settings",
+        "volume_panel", "settings", "dnd_on", "dnd_off",
     )
 
     /** @return spoken-ready failure reason, or null on success. */
@@ -68,6 +69,8 @@ class DeviceControl(private val ctx: Context) {
             "bluetooth" -> launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             "volume_panel" -> launch(Intent(Settings.Panel.ACTION_VOLUME))
             "settings" -> launch(Intent(Settings.ACTION_SETTINGS))
+            "dnd_on", "do_not_disturb_on" -> return dnd(true)
+            "dnd_off", "do_not_disturb_off" -> return dnd(false)
             else -> return "I don't know the system command $command."
         }
         return null
@@ -91,6 +94,21 @@ class DeviceControl(private val ctx: Context) {
         } ?: return "This phone has no torch I can use."
         cm.setTorchMode(id, on)
         Audit.record(Category.OTHER, if (on) "Turned the torch on" else "Turned the torch off", dedupeMs = 0)
+        return null
+    }
+
+    /**
+     * Do Not Disturb via the interruption filter (priority only / everything). Needs the owner's
+     * "Do Not Disturb access" grant (Setup); without it, opens that settings page and says why.
+     */
+    private fun dnd(on: Boolean): String? {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (!nm.isNotificationPolicyAccessGranted) {
+            runCatching { launch(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+            return "Allow Skynet Do Not Disturb access on the screen I opened, then ask again."
+        }
+        nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
+        Audit.record(Category.OTHER, if (on) "Turned Do Not Disturb on" else "Turned Do Not Disturb off", dedupeMs = 0)
         return null
     }
 

@@ -81,6 +81,7 @@ class CommandRouter(
      * @return what to say back.
      */
     suspend fun handle(utterance: String, session: SessionContext? = null, ask: suspend (String) -> String?): String {
+        com.skynet.jarvis.rules.Routines.handle(utterance, session, ask)?.let { return it } // spoken-trigger routines first
         val ownTurn = !Perf.active          // typed commands: trace them as their own turn
         if (ownTurn) Perf.begin("typed")
         return try { handleInner(utterance, session, ask) } finally { if (ownTurn) Perf.end() }

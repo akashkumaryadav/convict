@@ -28,10 +28,17 @@ class RuleEngine(
     private val ledger: Ledger,
     private val prefs: Prefs,
 ) {
+    /**
+     * Told about every command you ran yourself ("now" rules and chain steps) — the suggestion engine
+     * learns habits from it, on the phone. Never called for automations firing on their own.
+     */
+    @Volatile var onExecuted: ((actions: List<Action>, chainStep: Boolean) -> Unit)? = null
+
     /** Save (or immediately run, for trigger=Now) a rule. Returns spoken feedback, if any. */
     suspend fun add(rule: Rule, lang: String): String? {
         val r = normalize(rule)
         if (r.trigger is Trigger.Now) {
+            runCatching { onExecuted?.invoke(r.actions, false) }
             return executor.runAll(r.actions, ActionContext(lang = lang))
         }
         store.save(r)
@@ -44,8 +51,8 @@ class RuleEngine(
     }
 
     /** One step of a chained "now" command; see [ActionExecutor.runStep]. */
-    suspend fun runStep(a: Action, lang: String, settle: Boolean): ActionExecutor.StepResult =
-        executor.runStep(a, ActionContext(lang = lang), settle)
+    suspend fun runStep(a: Action, lang: String, settle: Boolean, log: Boolean = true): ActionExecutor.StepResult =
+        executor.runStep(a, ActionContext(lang = lang), settle).also { if (log && it.ok) runCatching { onExecuted?.invoke(listOf(a), true) } }
 
     private fun normalize(rule: Rule): Rule {
         val zone = ZoneId.systemDefault()
@@ -59,7 +66,7 @@ class RuleEngine(
         // Repeating schedules and spend alerts are never one-shot, whatever the LLM said.
         val once = when (val t = rule.trigger) {
             is Trigger.Time -> t.repeat == "once"
-            is Trigger.Spend -> false
+            is Trigger.Spend, is Trigger.Phrase -> false
             else -> rule.once
         }
         return rule.copy(expiresAt = expires, once = once)
@@ -72,6 +79,7 @@ class RuleEngine(
                 store.delete(rule.id)
                 continue
             }
+            if (!rule.enabled) continue
             val ctx = match(rule, event) ?: continue
             DebugLog.log("RULE", "fired: ${Describe.rule(rule)}")
 

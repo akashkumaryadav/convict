@@ -31,6 +31,8 @@ object Grammar {
     private const val PREP = "(?:pe|par|per|mein|me|mai|main|में|पे|पर|मे)"
     private const val SEARCH_HI = "(?:search|dhundo|dhoondo|dhundho|dhoondho|dhundh|khojo|khoj|find|सर्च|खोजो|खोजें|खोज|ढूंढो|ढूँढो|ढूंढें|ढूँढें|ढूंढ)"
     private const val PLAY_HI = "(?:chalao|chala do|chalado|bajao|baja do|bajado|play|lagao|laga do|lagado|sunao|suna do|चलाओ|चला दो|बजाओ|बजा दो|प्ले|लगाओ|लगा दो|सुनाओ|सुना दो)"
+    private const val DND = "(?:do\\s+not\\s+disturb|don'?t\\s+disturb|dnd|d\\s+n\\s+d)"
+    private const val DND_HI = "(?:डू नॉट डिस्टर्ब|डू नोट डिस्टर्ब|डीएनडी|डी एन डी)"
     private const val OPEN_HI = "(?:open|kholo|khol do|kholdo|chalao|chala do|chalu|start|launch|ओपन|खोलो|खोल दो|चलाओ|चला दो|चालू|स्टार्ट)"
 
     // --- device commands (checked first; short, unambiguous) ---
@@ -46,6 +48,9 @@ object Grammar {
         rx("^split\\s+screen$") to "split_screen",
         rx("^(?:open\\s+)?wi-?fi(?:\\s+settings)?$|^(?:internet|wifi)\\s+(?:settings|kholo)$") to "wifi",
         rx("^(?:open\\s+)?bluetooth(?:\\s+settings)?$") to "bluetooth",
+        // Do Not Disturb: "turn on do not disturb", "DND on", "dnd chalu karo", "डीएनडी चालू करो".
+        rx("^(?:(?:turn|switch)\\s+on|enable|start|activate|put\\s+on|set)\\s+(?:the\\s+|phone\\s+(?:on|to)\\s+)?$DND(?:\\s+mode)?(?:\\s+on)?$|^$DND(?:\\s+mode)?(?:\\s+(?:on|chalu|chaalu|start|enable|lagao|laga\\s+do|kar\\s+do|karo|$DO))*$|^$DND_HI\\s*(?:मोड)?\\s*(?:ऑन|चालू|लगाओ|लगा दो)?\\s*$DO?$") to "dnd_on",
+        rx("^(?:(?:turn|switch)\\s+off|disable|stop|deactivate|end|exit)\\s+(?:the\\s+)?$DND(?:\\s+mode)?$|^$DND(?:\\s+mode)?\\s+(?:off|band|bandh|hatao|hata\\s+do|disable|stop|khatam)\\s*$DO?$|^$DND_HI\\s*(?:मोड)?\\s*(?:ऑफ|बंद|हटाओ|हटा दो)\\s*$DO?$") to "dnd_off",
         rx("^(?:mute|silence)(?:\\s+(?:the\\s+)?(?:phone|sound|audio|music|media))?$|^(?:awaaz|aawaz|awaz)\\s+band\\s*$DO?$|^म्यूट\\s*$DO?$") to "mute",
         rx("^unmute(?:\\s+(?:the\\s+)?(?:phone|sound|audio|music|media))?$") to "unmute",
     )

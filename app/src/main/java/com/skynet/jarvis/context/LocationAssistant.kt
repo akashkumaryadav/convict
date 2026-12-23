@@ -85,6 +85,7 @@ class LocationAssistant(private val ctx: Context, private val armMotion: (Boolea
     }
 
     private fun handle(change: PresenceTracker.Change?) {
+        change?.let(PowerEngine::notePresence)
         when (change) {
             PresenceTracker.Change.LEFT_HOME -> { DebugLog.log("POWER", "left home"); scope.launch { askTurnOn() } }
             PresenceTracker.Change.ARRIVED_HOME -> { DebugLog.log("POWER", "arrived home"); snoozed = false; onArrived() }

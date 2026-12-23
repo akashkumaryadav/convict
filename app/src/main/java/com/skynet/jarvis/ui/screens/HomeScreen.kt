@@ -26,6 +26,13 @@ import com.skynet.jarvis.voice.JarvisService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.view.View
+import com.skynet.jarvis.rules.Routines
+import com.skynet.jarvis.suggest.Suggestion
+import com.skynet.jarvis.suggest.SuggestionEngine
+import com.skynet.jarvis.ui.neo.chips
+import com.skynet.jarvis.ui.neo.enter
+import com.skynet.jarvis.ui.neo.exit
 import java.time.LocalTime
 
 class HomeScreen(host: MainActivity) : Screen(host) {
@@ -61,6 +68,8 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 delay(700)
             }
         }
+
+        forYou(this)
 
         card(accentTop = Neo.ACCENT) {
             label("Ask Skynet")
@@ -110,6 +119,67 @@ class HomeScreen(host: MainActivity) : Screen(host) {
         }
         text("Skynet ${com.skynet.jarvis.BuildConfig.VERSION_NAME}  ·  ${com.skynet.jarvis.core.Author.COPYRIGHT}",
             11f, Neo.FAINT, bottomDp = 4).gravity = android.view.Gravity.CENTER
+    }
+
+    override fun onShown() {
+        scope.launch { SuggestionEngine.refresh(SuggestionEngine.REASON_APP_OPEN) }
+    }
+
+    /**
+     * "For you": proactive suggestions learned on the phone. Cards cascade in; acting on one (or
+     * dismissing it) lets it leave with exit() while the list closes the gap.
+     */
+    private fun forYou(root: LinearLayout) {
+        // A margin-less holder, so the screen's entrance cascade never un-hides an empty section.
+        val holder = LinearLayout(root.context).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(holder, LinearLayout.LayoutParams(-1, -2))
+        val section = holder.column().apply { visibility = View.GONE }
+        section.label("For you", Neo.ACCENT, bottomDp = 10)
+        val list = section.column().apply { smoothList() }
+        val rows = KeyedRows<Suggestion>(list, { it.id }) { s -> suggestionCard(list, s) }
+        scope.launch {
+            SuggestionEngine.cards.collect { cards ->
+                rows.submit(cards)
+                val show = cards.isNotEmpty()
+                if (show && section.visibility != View.VISIBLE) { section.visibility = View.VISIBLE; section.enter() }
+                else if (!show && section.visibility == View.VISIBLE) section.exit { section.visibility = View.GONE }
+            }
+        }
+    }
+
+    private fun suggestionCard(list: LinearLayout, s: Suggestion): View = detachedRow(host) {
+        card(accentTop = if (s.timeSensitive) Neo.ACCENT else Neo.DATA) {
+            label(when (s.source) {
+                Suggestion.SOURCE_ROUTINE -> "Routine"
+                Suggestion.SOURCE_CONTEXT -> "Right now"
+                Suggestion.SOURCE_CALENDAR -> "Calendar"
+                else -> "Habit"
+            }, Neo.MUTED)
+            text(s.title, 17f, Neo.TEXT, Neo.medium, bottomDp = 4)
+            muted(s.detail, 12)
+            val me = this
+            fun act(choice: SuggestionEngine.Choice) {
+                scope.launch {
+                    val confirm: suspend (String) -> Boolean = { title ->
+                        askYesNo(title, s.actions.joinToString("\n") { "• " + Describe.action(it) }, "Do it")
+                    }
+                    if (choice == SuggestionEngine.Choice.DO && Routines.needsConfirmation(s.actions) && !confirm(s.title)) return@launch
+                    list.removeAnimated(me)
+                    val r = SuggestionEngine.act(s.id, choice) { true }
+                    when (choice) {
+                        SuggestionEngine.Choice.NEVER -> host.toast("Okay — Skynet won't suggest that again.")
+                        else -> r?.takeIf { it.isNotBlank() }?.let(host::toast)
+                    }
+                }
+            }
+            pop("Do it", Style.PRIMARY, compact = true, bottomDp = 10) { act(SuggestionEngine.Choice.DO) }
+            val more = buildList {
+                if (s.routine != null) add("Make it a routine" to SuggestionEngine.Choice.ROUTINE)
+                add("Not now" to SuggestionEngine.Choice.NOT_NOW)
+                add("Never suggest this" to SuggestionEngine.Choice.NEVER)
+            }
+            chips(more.map { it.first }, selected = -1) { i -> act(more[i].second) }
+        }
     }
 
     private fun greeting(): String = when (LocalTime.now().hour) {

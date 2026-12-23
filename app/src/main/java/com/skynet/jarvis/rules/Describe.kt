@@ -34,6 +34,7 @@ object Describe {
         }
         is Trigger.PlaceEnter -> "When I reach ${t.place}"
         is Trigger.Spend -> "When ${t.category ?: "total"} spending this ${t.period} crosses ₹${t.over.toInt()}"
+        is Trigger.Phrase -> "When I say " + t.phrases.joinToString(" or ") { "\"$it\"" }
     }
 
     fun action(a: Action): String = when (a) {
@@ -64,6 +65,8 @@ object Describe {
                 "lock" -> "lock the phone"
                 "flashlight_on" -> "turn the torch on"
                 "flashlight_off" -> "turn the torch off"
+                "dnd_on" -> "turn on Do Not Disturb"
+                "dnd_off" -> "turn off Do Not Disturb"
                 "mute", "unmute", "split_screen" -> it
                 else -> "open $it"
                 }

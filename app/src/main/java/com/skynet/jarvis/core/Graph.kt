@@ -59,5 +59,7 @@ class Graph(context: Context) {
         Replies.bind(prefs)
         events.subscribe { ruleEngine.onEvent(it) }
         events.subscribe { if (it is Event.PlaceEntered) places.onEntered(it.place) }
+        com.skynet.jarvis.rules.Routines.bind(ruleStore, ruleEngine, scope)
+        com.skynet.jarvis.suggest.SuggestionEngine.bind(this)
     }
 }

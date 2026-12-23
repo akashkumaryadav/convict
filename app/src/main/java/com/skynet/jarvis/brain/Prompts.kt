@@ -41,7 +41,7 @@ object Prompts {
         // >>> APP-CONTROL ACTIONS (os/ package)
         """{"type":"tap","target":"<on-screen text|first video>"} {"type":"type_text","text":"..","submit":false}""",
         """{"type":"scroll","direction":"down|up"} {"type":"media","command":"play_pause|next|previous"}""",
-        """{"type":"system","command":"back|home|screenshot|lock|flashlight_on|flashlight_off|mute|wifi|bluetooth"}""",
+        """{"type":"system","command":"back|home|screenshot|lock|flashlight_on|flashlight_off|mute|wifi|bluetooth|dnd_on|dnd_off"}""",
         """{"type":"screen_act","goal":"<multi-step task inside an app>"}""",
         // <<< END PARALLEL-AGENT ACTIONS
     )
@@ -49,19 +49,20 @@ object Prompts {
 
     /** Instructions + schema. Never put anything time- or user-dependent in here (it is cached). */
     val COMPILE_STATIC: String = """
-Turn the user's command (English, Hindi or Hinglish) into ONE JSON rule. Output only JSON.
+Turn the user's command (English/Hindi/Hinglish) into ONE JSON rule. Output only JSON.
 Shape: {"trigger":T,"actions":[A,...],"once":false,"validFor":"today|tomorrow|week"}
 Leave out "trigger" if it runs now, "once" if true, "validFor" if not time-limited.
 Rules:
 - A plain command with no if/when/whenever/jab/agar/every/daily/roz/har/at <time>/after ALWAYS runs NOW: no trigger.
-- "message|text|whatsapp X <words>" or "X ko <words> bhejo/bolo" means SEND <words> to X now, not wait for X's message.
-- Use trigger "message" ONLY when waiting for someone else to message first ("when X messages", "X ka message aaye").
+- "message|text|whatsapp X <words>" or "X ko <words> bhejo/bolo" means SEND <words> to X now.
+- Trigger "message" ONLY when waiting for X to message first ("when X messages", "X ka message aaye").
 T:
 {"type":"message","app":"whatsapp|sms|telegram|any","from":"<person>","contains":"<optional>"}
 {"type":"call_ended"}
 {"type":"time","hour":0-23,"minute":0-59,"repeat":"once|daily|weekdays|weekends"}
 {"type":"place","place":"<saved place>"}
 {"type":"spend","over":<rupees>,"period":"today|week|month","category":"<optional>"}
+{"type":"phrase","phrases":["<phrase>"]}
 A:
 ${ACTION_SCHEMA.joinToString("\n")}
 Categories: food, groceries, travel, shopping, bills, entertainment, health, other.
@@ -110,6 +111,8 @@ Categories: food, groceries, travel, shopping, bills, entertainment, health, oth
             """{"trigger":{"type":"time","hour":18,"minute":0,"repeat":"once"},"actions":[{"type":"notify","text":"Drink water"}]}"""),
         Example("jab main office pahunchu to mujhe mail check karna yaad dilana",
             """{"trigger":{"type":"place","place":"office"},"actions":[{"type":"notify","text":"Check mail"}]}"""),
+        Example("jab main bolu good night to dnd on karo aur phone lock karo",
+            """{"trigger":{"type":"phrase","phrases":["good night"]},"actions":[{"type":"system","command":"dnd_on"},{"type":"system","command":"lock"}],"once":false}"""),
         Example("spotify kholo",
             """{"actions":[{"type":"open_app","name":"Spotify"}]}"""),
         Example("volume thoda kam karo",

@@ -16,7 +16,10 @@ import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.KillSwitch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -44,6 +47,11 @@ object PowerEngine {
     val situation: StateFlow<Situation> = _situation.asStateFlow()
     private val _plan = MutableStateFlow(Plan.ALL_ON)
     val plan: StateFlow<Plan> = _plan.asStateFlow()
+
+    /** Leaving / arriving home, as [LocationAssistant] decides it (the suggestion engine listens). */
+    private val _presence = MutableSharedFlow<PresenceTracker.Change>(extraBufferCapacity = 4)
+    val presenceChanges: SharedFlow<PresenceTracker.Change> = _presence.asSharedFlow()
+    fun notePresence(change: PresenceTracker.Change) { _presence.tryEmit(change) }
 
     val running get() = engine != null
     fun presence(): PresenceTracker.State? = assistant?.presence

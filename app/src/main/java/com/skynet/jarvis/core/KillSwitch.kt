@@ -28,6 +28,7 @@ import com.skynet.jarvis.net.NetConsent
 import com.skynet.jarvis.rules.Trigger
 import com.skynet.jarvis.voice.JarvisService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -53,6 +54,7 @@ object KillSwitch {
         SmsReceiver::class.java, BootReceiver::class.java, AlarmReceiver::class.java,
         GeofenceReceiver::class.java, NotificationActionReceiver::class.java,
         JarvisNotificationListener::class.java, JarvisAccessibilityService::class.java,
+        com.skynet.jarvis.suggest.SuggestionReceiver::class.java,
     ).map { ComponentName(ctx, it) }
 
     suspend fun turnOff(ctx: Context, exitProcess: Boolean = true) {
@@ -77,6 +79,7 @@ object KillSwitch {
         withContext(Dispatchers.IO) {
             // 2. Alarms and geofences
             g.ruleStore.all().forEach { g.scheduler.cancel(it.id) }
+            com.skynet.jarvis.suggest.SuggestionEngine.cancelAlarm(app)
             runCatching {
                 LocationServices.getGeofencingClient(app).removeGeofences(
                     PendingIntent.getBroadcast(app, 7, Intent(app, GeofenceReceiver::class.java),
@@ -121,6 +124,7 @@ object KillSwitch {
         }
         val s = sp(app)
         s.edit().putBoolean("off", false).commit()
+        g.scope.launch { com.skynet.jarvis.suggest.SuggestionEngine.refresh("kill switch on") } // re-arms its alarm
         Audit.record(Category.OTHER, "Kill switch: Skynet turned ON", dedupeMs = 0)
         if (s.getBoolean("was_listening", false)) runCatching { JarvisService.start(app) }
         if (s.getBoolean("was_gestures", false)) runCatching { app.startForegroundService(Intent(app, GestureService::class.java)) }
