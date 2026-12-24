@@ -187,15 +187,15 @@ object PowerPolicy {
 
     /**
      * Each active condition, in priority order (thermal explains ties), with what it holds back.
-     * The table lives here and nowhere else.
+     * The table lives here and nowhere else. The AI model is held back only for memory and real heat:
+     * an idle resident model costs RAM, not battery, and reloading it per command would add heat.
      */
     private fun conditions(s: Situation): List<Pair<Cause, Map<Capability, CapMode>>> = buildList {
         when {
             s.thermal >= Thermal.CRITICAL -> add(OVERHEATING to Capability.entries.associateWith { P })
             s.thermal == Thermal.SEVERE -> add(HOT to mapOf(
                 Capability.GESTURES to P, Capability.LLM to P, Capability.NEURAL_TTS to P, Capability.SUGGESTIONS to P))
-            s.thermal == Thermal.MODERATE -> add(WARM to mapOf(
-                Capability.GESTURES to D, Capability.LLM to D, Capability.NEURAL_TTS to P))
+            s.thermal == Thermal.MODERATE -> add(WARM to mapOf(Capability.GESTURES to D, Capability.NEURAL_TTS to P))
             else -> Unit
         }
         when (s.memory) {
@@ -204,9 +204,8 @@ object PowerPolicy {
             MemoryPressure.LOW -> add(MEM_LOW to mapOf(Capability.LLM to D))
             MemoryPressure.NORMAL -> Unit
         }
-        if (s.batteryLow && !s.charging) add(BATTERY_LOW to mapOf(
-            Capability.GESTURES to P, Capability.NEURAL_TTS to P, Capability.LLM to D))
-        if (s.powerSave) add(SAVER to mapOf(Capability.GESTURES to D, Capability.LLM to D))
+        if (s.batteryLow && !s.charging) add(BATTERY_LOW to mapOf(Capability.GESTURES to P, Capability.NEURAL_TTS to P))
+        if (s.powerSave) add(SAVER to mapOf(Capability.GESTURES to D))
     }
 
     /** Pure: the most restrictive condition wins for each capability; its cause is the reason. */

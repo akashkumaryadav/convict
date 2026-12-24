@@ -99,7 +99,8 @@ class PowerPolicyTest {
     @Test fun thermalModerateDegradesHeavyFeatures() {
         val s = on.copy(thermal = Thermal.MODERATE)
         assertEquals(CapMode.DEGRADED, mode(s, Capability.GESTURES))
-        assertEquals(CapMode.DEGRADED, mode(s, Capability.LLM))
+        // An idle resident model doesn't heat the phone; reloading it per command would.
+        assertEquals(CapMode.RUN, mode(s, Capability.LLM))
         assertEquals(CapMode.PAUSED, mode(s, Capability.NEURAL_TTS))
         assertEquals(CapMode.RUN, mode(s, Capability.WAKE_WORD))
         assertEquals(CapMode.RUN, mode(s, Capability.SUGGESTIONS))
@@ -139,11 +140,11 @@ class PowerPolicyTest {
     @Test fun batterySaverAndLowBattery() {
         val saver = on.copy(powerSave = true)
         assertEquals(CapMode.DEGRADED, mode(saver, Capability.GESTURES))
-        assertEquals(CapMode.DEGRADED, mode(saver, Capability.LLM))
+        assertEquals(CapMode.RUN, mode(saver, Capability.LLM)) // RAM, not battery
         val low = on.copy(batteryLow = true)
         assertEquals(CapMode.PAUSED, mode(low, Capability.GESTURES))
         assertEquals(CapMode.PAUSED, mode(low, Capability.NEURAL_TTS))
-        assertEquals(CapMode.DEGRADED, mode(low, Capability.LLM))
+        assertEquals(CapMode.RUN, mode(low, Capability.LLM))
         // Low battery while charging is not a reason to hold back.
         assertTrue(caps(low.copy(charging = true)).values.all { it.mode == CapMode.RUN })
     }
@@ -184,12 +185,16 @@ class PowerPolicyTest {
         val critical = PowerPolicy.decide(on.copy(thermal = Thermal.CRITICAL), m, true, 0)
         assertFalse(critical.wakeWord)
         assertEquals("Wake word paused: phone is overheating", critical.wakeWhy)
-        // Degraded LLM: not kept resident, but still allowed on demand.
+        // Degraded LLM (memory low): not kept resident, but still allowed on demand.
+        val tight = PowerPolicy.decide(on.copy(memory = MemoryPressure.LOW), m, true, 0)
+        assertFalse(tight.llmResident)
+        assertEquals("AI model limited: memory is low", tight.llmWhy)
+        assertTrue(tight.allows(Capability.LLM))
+        // Degraded gestures keep running (lower frame rate).
         val warm = PowerPolicy.decide(on.copy(thermal = Thermal.MODERATE), m, true, 0)
-        assertFalse(warm.llmResident)
-        assertTrue(warm.allows(Capability.LLM))
         assertEquals(CapMode.DEGRADED, warm.mode(Capability.GESTURES))
         assertTrue(warm.gestures)
+        assertTrue(warm.llmResident)
         // A base "off" reason (screen off) is not overwritten by a pressure reason.
         val offHot = PowerPolicy.decide(off.copy(thermal = Thermal.SEVERE), m, true, off.screenOffSince)
         assertEquals("screen off — camera released", offHot.gesturesWhy)

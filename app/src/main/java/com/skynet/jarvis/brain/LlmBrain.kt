@@ -12,6 +12,8 @@ import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.google.mediapipe.tasks.genai.llminference.ProgressListener
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Perf
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +66,8 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
     private val mutex = Mutex()
     private var unloadJob: Job? = null
     private val warming = AtomicBoolean(false)
+    /** FR-25: the loaded model in [Resources]; stop / kill switch / pressure release it via [unload]. */
+    private val modelHandle = Resources.slot(ResKind.MODEL, "AI model")
 
     /** Result of a JSON generation, with timings for PERF / Debug. */
     data class JsonResult(
@@ -233,6 +237,7 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
             }
             .getOrThrow()
         engine = e
+        modelHandle.acquire { scope.launch { unload() } }
         // The first session fixes the engine's max top-K: create a top-K 40 one first.
         runCatching { LlmInferenceSession.createFromOptions(e, textOptions()).close() }
         if (prefixCache) {
@@ -258,6 +263,7 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
         runCatching { engine?.close() }
         if (engine != null) DebugLog.log("PERF", "LLM unloaded")
         engine = null
+        modelHandle.release()
         backend = "not loaded"
     }
 

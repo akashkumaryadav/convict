@@ -25,6 +25,8 @@ import com.skynet.jarvis.context.PowerEngine
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import com.skynet.jarvis.data.PlaceDao
 import com.skynet.jarvis.data.PlaceEntity
 import kotlinx.coroutines.tasks.await
@@ -37,9 +39,16 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
     private fun key(name: String) = name.lowercase().trim().removePrefix("my ").trim()
 
     @SuppressLint("MissingPermission")
-    suspend fun current(): Location? = runCatching {
-        fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).await()
-    }.getOrNull()
+    suspend fun current(): Location? {
+        // FR-25: a one-shot fix, registered while it runs; cancelled if Skynet is stopped meanwhile.
+        val cancel = com.google.android.gms.tasks.CancellationTokenSource()
+        val token = Resources.acquire(ResKind.LOCATION, "current location") { cancel.cancel() }
+        return try {
+            runCatching { fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancel.token).await() }.getOrNull()
+        } finally {
+            Resources.release(token)
+        }
+    }
 
     suspend fun saveHere(name: String, upiId: String?, payeeName: String?): PlaceEntity? {
         Audit.record(Category.LOCATION, "Read current location", "to save place \"$name\"", dedupeMs = 0)

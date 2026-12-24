@@ -17,6 +17,8 @@ import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.core.Prefs
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import com.skynet.jarvis.rules.actsOnYourBehalf
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
@@ -123,6 +125,7 @@ class VoiceSession(
         } finally {
             tracker.sessionEnded()
             restoreMedia()
+            Resources.endTask(Resources.TASK_VOICE) // anything still open now is a leak: reported + released
             conversationOpen = false
             if (Perf.active) Perf.end()
             busy.set(false)
@@ -165,7 +168,8 @@ class VoiceSession(
         delay(POST_TTS_MS)
     }
 
-    private var focus: android.media.AudioFocusRequest? = null
+    @Volatile private var focus: android.media.AudioFocusRequest? = null
+    private val focusHandle = Resources.slot(ResKind.AUDIO_FOCUS, "media duck")
     private var lastReplyWasTone = false
 
     private fun duckMedia() {
@@ -180,6 +184,7 @@ class VoiceSession(
             .build()
         if (runCatching { am.requestAudioFocus(req) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             focus = req
+            focusHandle.acquire(task = Resources.TASK_VOICE) { restoreMedia() }
             DebugLog.log("VOICE", "media ducked while listening")
         }
     }
@@ -187,6 +192,7 @@ class VoiceSession(
     private fun restoreMedia() {
         focus?.let { f -> runCatching { audio?.abandonAudioFocusRequest(f) } }
         focus = null
+        focusHandle.release()
     }
 
     private fun closeCue() {

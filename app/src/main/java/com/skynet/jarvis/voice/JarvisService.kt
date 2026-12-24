@@ -58,7 +58,7 @@ class JarvisService : LifecycleService() {
         // doesn't pay the multi-second cold load.
         g.llm.keepResident = true
         g.llm.warmUp("service start")
-        speech = SpeechInput(this, g.prefs, keepWarm = true)
+        speech = SpeechInput(this, g.prefs, keepWarm = true, task = com.skynet.jarvis.core.Resources.TASK_VOICE)
         session = VoiceSession(speech, g.speaker, g.router)
         wake = WakeWordDetector(this) { onWake("wake word") }
         // Release the mic during phone calls; resume afterwards.
@@ -137,7 +137,9 @@ class JarvisService : LifecycleService() {
     }
 
     private fun onWake(trigger: String) {
-        JarvisApp.graph.llm.warmUp(trigger) // no-op if already resident; overlaps the load with you speaking
+        // No-op if already resident; overlaps the load with you speaking. Not while the power policy
+        // pauses the model (phone hot / memory short): it then loads only if a command needs it.
+        if (plan.allows(com.skynet.jarvis.context.Capability.LLM)) JarvisApp.graph.llm.warmUp(trigger)
         com.skynet.jarvis.agent.LockScreen.onWake(this, trigger) // locked phone: lock-screen panel
         sessions++
         wake.stop() // the session's recognizer needs the mic

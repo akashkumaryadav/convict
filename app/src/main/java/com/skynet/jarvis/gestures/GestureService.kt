@@ -11,6 +11,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.skynet.jarvis.context.Capability
+import com.skynet.jarvis.context.CapMode
 import com.skynet.jarvis.context.PowerEngine
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
@@ -33,6 +35,7 @@ class GestureService : LifecycleService() {
     private val main = Handler.createAsync(Looper.getMainLooper())
     private lateinit var engine: GestureEngine
     private var lastActive = 0L
+    private var degraded = false
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +63,14 @@ class GestureService : LifecycleService() {
                 if (ok) resume() else pause(why)
             }
         }
+        lifecycleScope.launch {
+            // FR-26: warm phone / battery saver / low memory → lower frame rate, not off.
+            PowerEngine.plan.map { it.mode(Capability.GESTURES) == CapMode.DEGRADED }.distinctUntilChanged().collect { slow ->
+                degraded = slow
+                tracker?.degraded = slow
+                if (slow) DebugLog.log("POWER", "gesture camera at reduced frame rate: ${PowerEngine.plan.value.decision(Capability.GESTURES).en}")
+            }
+        }
 
         lifecycleScope.launch {
             while (isActive) {
@@ -76,7 +87,7 @@ class GestureService : LifecycleService() {
     private fun resume() {
         if (tracker != null) return
         lastActive = SystemClock.uptimeMillis()
-        tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.start() }
+        tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.degraded = degraded; it.start() }
         status(ACTIVE_TEXT)
     }
 

@@ -23,6 +23,8 @@ import androidx.lifecycle.LifecycleOwner
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
@@ -35,6 +37,10 @@ import java.util.concurrent.Executors
  * Battery saver: ~5 fps while no hand is visible (~3 fps after a minute), full rate once a hand appears.
  * Debug mode passes a [preview] surface to also show the camera feed (4:3, same as analysis,
  * so the landmark overlay lines up).
+ *
+ * FR-25: the open camera is a CAMERA handle in [Resources]. Gesture mode's handle is sticky (you
+ * switched it on; a stop leaves it, the kill switch closes it); preview screens' handles are not.
+ * FR-26: [degraded] caps the frame rate (~10 fps) while the power policy says so.
  */
 class HandTracker(
     private val ctx: Context,
@@ -42,11 +48,15 @@ class HandTracker(
     private val preview: Preview.SurfaceProvider? = null,
     private val throttleIdle: Boolean = true,
     private val feature: String = "Gesture mode",
+    private val sticky: Boolean = throttleIdle,
     private val onStatus: (String) -> Unit = {},
     private val onHand: (List<P>?, Long) -> Unit,
 ) {
     private val bound = mutableListOf<UseCase>()
     @Volatile private var closed = false
+    /** Power policy: run at a lower frame rate (phone warm, battery saver, memory low). */
+    @Volatile var degraded = false
+    private val camera = Resources.slot(ResKind.CAMERA, feature)
     @Volatile var frames = 0L
         private set
     private val exec = Executors.newSingleThreadExecutor()
@@ -82,6 +92,9 @@ class HandTracker(
             .getOrElse { Log.e("Skynet", "hand landmarker unavailable", it); return false }
 
         Audit.expect(Category.CAMERA, feature)
+        camera.acquire(budgetMs = if (sticky) null else ResKind.CAMERA.budgetMs, sticky = sticky) {
+            ContextCompat.getMainExecutor(ctx).execute { close() }
+        }
         onStatus("Opening front camera…")
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
@@ -119,6 +132,7 @@ class HandTracker(
         if (throttleIdle && !closed) {
             val sinceHand = SystemClock.uptimeMillis() - lastHandAt
             if (sinceHand > 2000) runCatching { Thread.sleep(if (sinceHand > 60_000) DEEP_IDLE_SLEEP_MS else IDLE_SLEEP_MS) }
+            else if (degraded) runCatching { Thread.sleep(DEGRADED_SLEEP_MS) }
         }
     }
 
@@ -189,6 +203,8 @@ class HandTracker(
     companion object {
         private const val IDLE_SLEEP_MS = 170L
         private const val DEEP_IDLE_SLEEP_MS = 300L
+        /** Degraded mode with a hand in view: ≈10 fps instead of the full rate. */
+        private const val DEGRADED_SLEEP_MS = 70L
 
         /** Rotate a normalized sensor-frame point clockwise by [deg] into the upright frame. */
         fun upright(x: Float, y: Float, z: Float, deg: Int): P = when (((deg % 360) + 360) % 360) {
@@ -205,6 +221,7 @@ class HandTracker(
         closed = true
         runCatching { provider?.unbind(*bound.toTypedArray()) }
         bound.clear()
+        camera.release()
         Audit.unexpect(Category.CAMERA, feature)
         exec.execute {
             // MediaPipe can throw from close() when its GPU graph already failed; an uncaught

@@ -29,6 +29,8 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import java.net.Inet4Address
 import java.net.Inet6Address
 
@@ -40,6 +42,9 @@ import java.net.Inet6Address
  *  - movement: TYPE_SIGNIFICANT_MOTION, a one-shot hardware trigger sensor, armed only while
  *    confirming that you're leaving home
  *  - face down: accelerometer, batched, only while gesture mode runs with the screen on
+ *  - battery saver and battery low/okay: broadcasts (FR-26)
+ *
+ * Both sensors are sticky SENSOR handles in [Resources] while registered (FR-25).
  *
  * Everything runs on the main thread.
  */
@@ -55,6 +60,9 @@ class SituationEngine(
     private val cm = ctx.getSystemService(ConnectivityManager::class.java)
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val sensors = ctx.getSystemService(SensorManager::class.java)
+    private val pm = ctx.getSystemService(PowerManager::class.java)
+    private val motionHandle = Resources.slot(ResKind.SENSOR, "significant motion")
+    private val accelHandle = Resources.slot(ResKind.SENSOR, "face-down accelerometer")
     private var started = false
 
     var situation = Situation()
@@ -75,6 +83,9 @@ class SituationEngine(
                 Intent.ACTION_POWER_CONNECTED -> update { it.copy(charging = true) }
                 Intent.ACTION_POWER_DISCONNECTED -> update { it.copy(charging = false) }
                 LocationManager.MODE_CHANGED_ACTION -> update { it.copy(locationOn = LocationControl.isOn(ctx)) }
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> update { it.copy(powerSave = pm.isPowerSaveMode) }
+                Intent.ACTION_BATTERY_LOW -> update { it.copy(batteryLow = true) }
+                Intent.ACTION_BATTERY_OKAY -> update { it.copy(batteryLow = false) }
             }
             if (i.action == Intent.ACTION_SCREEN_ON || i.action == Intent.ACTION_SCREEN_OFF) syncFaceDown()
         }
@@ -126,14 +137,18 @@ class SituationEngine(
     private var motionArmed = false
     private val motionCb = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent?) {
-            main.post { motionArmed = false; DebugLog.log("POWER", "significant motion"); onMotion() }
+            main.post { motionArmed = false; motionHandle.release(); DebugLog.log("POWER", "significant motion"); onMotion() }
         }
     }
 
     fun armMotion(on: Boolean) {
         val s = motionSensor ?: return
-        if (on && !motionArmed && started) motionArmed = runCatching { sensors.requestTriggerSensor(motionCb, s) }.getOrDefault(false)
-        else if (!on && motionArmed) { runCatching { sensors.cancelTriggerSensor(motionCb, s) }; motionArmed = false }
+        if (on && !motionArmed && started) {
+            motionArmed = runCatching { sensors.requestTriggerSensor(motionCb, s) }.getOrDefault(false)
+            if (motionArmed) motionHandle.acquire(sticky = true) { main.post { armMotion(false) } }
+        } else if (!on && motionArmed) {
+            runCatching { sensors.cancelTriggerSensor(motionCb, s) }; motionArmed = false; motionHandle.release()
+        }
     }
 
     // ── face down (only while gesture mode wants it, screen on) ──
@@ -160,28 +175,44 @@ class SituationEngine(
         if (want && !accelOn) {
             // ~5 Hz, batched up to 1 s: the sensor hub wakes the CPU about once a second at most.
             accelOn = sensors.registerListener(accelCb, accel, 200_000, 1_000_000, main)
+            if (accelOn) accelHandle.acquire(sticky = true) { main.post { stopAccel() } }
         } else if (!want && accelOn) {
-            sensors.unregisterListener(accelCb); accelOn = false; downSince = 0L
+            stopAccel()
             update { it.copy(faceDown = false) }
         }
+    }
+
+    private fun stopAccel() {
+        if (!accelOn) return
+        sensors.unregisterListener(accelCb); accelOn = false; downSince = 0L
+        accelHandle.release()
+        update { it.copy(faceDown = false) }
     }
 
     fun start() {
         if (started) return
         started = true
-        val pm = ctx.getSystemService(PowerManager::class.java)
         val battery = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val pct = battery?.let { b ->
+            val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (level >= 0 && scale > 0) level * 100 / scale else null
+        }
         situation = Situation(
             screenOn = pm.isInteractive,
             screenOffSince = if (pm.isInteractive) 0 else System.currentTimeMillis(),
             charging = plugged,
             locationOn = LocationControl.isOn(ctx),
+            powerSave = pm.isPowerSaveMode,
+            batteryLow = pct != null && pct <= LOW_BATTERY_PCT, // matches the system's ACTION_BATTERY_LOW level
         )
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(LocationManager.MODE_CHANGED_ACTION)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY)
         }
         ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         audio.registerAudioDeviceCallback(audioCb, main)
@@ -206,12 +237,13 @@ class SituationEngine(
         runCatching { audio.unregisterAudioDeviceCallback(audioCb) }
         runCatching { cm.unregisterNetworkCallback(netCb) }
         armMotion(false)
-        if (accelOn) { sensors.unregisterListener(accelCb); accelOn = false }
+        stopAccel()
         main.removeCallbacksAndMessages(null)
         wifiNets.clear()
     }
 
     companion object {
+        private const val LOW_BATTERY_PCT = 15
         private val BT_TYPES = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
             AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID,

@@ -131,8 +131,13 @@ class Speaker(context: Context, private val prefs: Prefs) {
     /** True if only low-quality (or no) on-device voices exist for [lang] in the current engine. */
     fun needsBetterVoice(lang: String): Boolean = VoiceRanking.needsBetterVoice(allVoices(), lang)
 
-    /** True if replies in [lang] will use the neural voice. */
-    fun usesNeural(lang: String) = prefs.neuralVoice && neural.installed(lang)
+    /** True if replies in [lang] will use the neural voice (not while the power policy pauses it, FR-26). */
+    fun usesNeural(lang: String) = prefs.neuralVoice &&
+        com.skynet.jarvis.context.PowerEngine.plan.value.allows(com.skynet.jarvis.context.Capability.NEURAL_TTS) &&
+        neural.installed(lang)
+
+    /** Power policy paused the neural voice: free its models (the system voice speaks meanwhile). */
+    fun releaseNeural() { neural.unload("en"); neural.unload("hi") }
 
     // ── Engine ──
 

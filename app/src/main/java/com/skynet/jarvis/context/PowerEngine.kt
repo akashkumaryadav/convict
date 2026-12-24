@@ -10,11 +10,17 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
+import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.KillSwitch
+import com.skynet.jarvis.core.Notifications
+import com.skynet.jarvis.core.Resources
+import com.skynet.jarvis.gestures.GestureService
+import com.skynet.jarvis.voice.JarvisService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +38,13 @@ import kotlinx.coroutines.withContext
  *  - JarvisService: wake word on/off (mic released), LLM resident/unloaded
  *  - GestureService: camera on/off
  *  - Places (geofences) and [LocationAssistant] (location on/off) are driven from here.
- * All entry points except [shutdownForKillSwitch] are main-thread.
+ *
+ * FR-26: thermal status (PowerManager listener) and memory pressure (onTrimMemory) are filtered
+ * through [Sticky] (rise at once, fall after a hold, so nothing flaps) and overlaid on the
+ * situation; [PowerPolicy.capabilities] turns them into run / degraded / paused per optional
+ * feature. A pause of a feature you're using is announced once.
+ * FR-25: while running, [Resources.checkLeaks] runs every minute.
+ * All entry points except [shutdownForKillSwitch] and [onTrimMemory] are main-thread.
  */
 object PowerEngine {
     private val main = Handler(Looper.getMainLooper())
@@ -42,6 +54,16 @@ object PowerEngine {
     private var hasPlaces = false
     private var geoKey: Pair<Boolean, Home>? = null
     private var last: Situation? = null
+    private var app: Context? = null
+
+    private val thermal = Sticky(Thermal.NONE, THERMAL_HOLD_MS)
+    private val memory = Sticky(MemoryPressure.NORMAL, MEMORY_HOLD_MS)
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        val t = Thermal.of(status)
+        DebugLog.log("POWER", "thermal status: $t")
+        thermal.update(t, System.currentTimeMillis())
+        refreshPressure()
+    }
 
     private val _situation = MutableStateFlow(Situation())
     val situation: StateFlow<Situation> = _situation.asStateFlow()
@@ -100,6 +122,12 @@ object PowerEngine {
         )
         engine = e
         last = null
+        this.app = app
+        app.getSystemService(PowerManager::class.java)?.let { pm ->
+            thermal.update(Thermal.of(pm.currentThermalStatus), System.currentTimeMillis())
+            runCatching { pm.addThermalStatusListener(app.mainExecutor, thermalListener) }
+        }
+        main.postDelayed(leakTick, LEAK_CHECK_MS)
         assistant = LocationAssistant(app, armMotion = { e.armMotion(it) }, hasMotionSensor = e.hasMotionSensor)
         DebugLog.log("POWER", "engine started (${owners.joinToString()})")
         e.start()
@@ -111,7 +139,10 @@ object PowerEngine {
         engine = null
         assistant?.stop(); assistant = null
         e.stop()
+        app?.getSystemService(PowerManager::class.java)?.let { runCatching { it.removeThermalStatusListener(thermalListener) } }
+        app = null
         main.removeCallbacks(review)
+        main.removeCallbacks(leakTick)
         geoKey = null
         last = null
         _plan.value = Plan.ALL_ON
@@ -122,7 +153,7 @@ object PowerEngine {
         if (engine == null) return
         val old = last
         last = s
-        _situation.value = s
+        _situation.value = withPressure(s, System.currentTimeMillis())
         assistant?.onSituation(old, s)
         replan()
         syncGeofences(s)
@@ -134,19 +165,81 @@ object PowerEngine {
         val prefs = JarvisApp.graph.prefs
         val modes = Modes(prefs.wakeMode, prefs.llmIdleMinutes * 60_000L, prefs.gesturePauseFaceDown)
         val now = System.currentTimeMillis()
-        val p = PowerPolicy.decide(_situation.value, modes, hasPlaces, now)
+        val s = withPressure(_situation.value, now)
+        _situation.value = s
+        val p = PowerPolicy.decide(s, modes, hasPlaces, now)
         val old = _plan.value
         if (p != old) {
+            Capability.entries.filter { p.decision(it) != old.decision(it) }.forEach { c ->
+                DebugLog.log("POWER", p.decision(c).en.ifEmpty { "${c.en}: back to normal" })
+            }
+            val paused = PowerPolicy.newlyPaused(old, p)
+            if (Capability.NEURAL_TTS in paused) JarvisApp.graph.speaker.releaseNeural()
+            announcePauses(paused, p)
             if (p.wakeWord != old.wakeWord) DebugLog.log("POWER", "wake word ${onOff(p.wakeWord)}: ${p.wakeWhy}")
             if (p.gestures != old.gestures) DebugLog.log("POWER", "gesture camera ${onOff(p.gestures)}: ${p.gesturesWhy}")
             if (p.llmResident != old.llmResident) DebugLog.log("POWER", "AI model ${if (p.llmResident) "resident" else "unload"}: ${p.llmWhy}")
             _plan.value = p
         }
         main.removeCallbacks(review)
-        p.reviewAt?.let { main.postDelayed(review, (it - now).coerceAtLeast(1_000) + 500) }
+        listOfNotNull(p.reviewAt, thermal.reviewAt, memory.reviewAt).minOrNull()
+            ?.let { main.postDelayed(review, (it - now).coerceAtLeast(1_000) + 500) }
     }
 
     private val review = Runnable { replan() }
+
+    // ── FR-26: thermal + memory ──
+
+    private fun withPressure(s: Situation, now: Long) = s.copy(thermal = thermal.value(now), memory = memory.value(now))
+
+    private fun refreshPressure() = main.post { if (engine != null) replan() }
+
+    /** From Application.onTrimMemory (any thread). */
+    fun onTrimMemory(level: Int) {
+        val m = MemoryPressure.fromTrim(level) ?: return
+        main.post {
+            DebugLog.log("POWER", "memory pressure: $m (trim level $level)")
+            memory.pulse(m, System.currentTimeMillis())
+            if (engine != null) replan()
+        }
+    }
+
+    /** Is the owner actually using [c] right now? Only then is a pause worth telling them about. */
+    private fun inUse(c: Capability): Boolean {
+        val g = JarvisApp.graph
+        return when (c) {
+            Capability.WAKE_WORD -> JarvisService.running
+            Capability.GESTURES -> GestureService.running
+            Capability.LLM -> g.llm.isLoaded
+            Capability.NEURAL_TTS -> g.prefs.neuralVoice
+            Capability.SUGGESTIONS -> g.prefs.proactiveCards || g.prefs.proactiveNotifications
+            Capability.LOCATION_ASSISTANT -> g.prefs.locationAssistant
+        }
+    }
+
+    /** Each pause once (hysteresis keeps it from repeating): a notification, and the first one spoken if the screen is on. */
+    private fun announcePauses(paused: Set<Capability>, p: Plan) {
+        val ctx = app ?: return
+        val used = paused.filter(::inUse)
+        if (used.isEmpty()) return
+        val lang = if (JarvisApp.graph.prefs.speechLang.startsWith("hi")) "hi" else "en"
+        val text = used.joinToString("\n") { p.decision(it).reason(lang) }
+        Notifications.info(ctx, text, Lang.t(lang, "Skynet is holding back", "स्काईनेट कुछ काम रोक रहा है"))
+        if (_situation.value.screenOn) JarvisApp.graph.speaker.say(p.decision(used.first()).reason(lang))
+    }
+
+    // ── FR-25: leak check ──
+
+    private val leakTick: Runnable = object : Runnable {
+        override fun run() {
+            Resources.checkLeaks()
+            if (engine != null) main.postDelayed(this, LEAK_CHECK_MS)
+        }
+    }
+
+    private const val THERMAL_HOLD_MS = 2 * 60_000L
+    private const val MEMORY_HOLD_MS = 5 * 60_000L
+    private const val LEAK_CHECK_MS = 60_000L
 
     private fun onOff(b: Boolean) = if (b) "on" else "off"
 

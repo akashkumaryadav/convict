@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Event
+import com.skynet.jarvis.core.Resources
 import com.skynet.jarvis.finance.TransactionParser
 import com.skynet.jarvis.gestures.CustomGestureStore
 import com.skynet.jarvis.gestures.Gesture
@@ -412,18 +413,36 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Live log ─────────────────────────
     private fun LinearLayout.log() {
-        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS")
+        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS", "POWER", "RES")
         var f = 0
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {
             val shown = if (f == 0) all else all.filter { it.tag == filters[f] }
             lines.text = format(shown.take(80)).ifEmpty { "No entries yet." }
         }
+        heldResources()
         pop("Export logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
         chips(filters, 0) { i -> f = i; render(DebugLog.entries.value) } // filter row above what it filters
         pop("Clear", Style.SECONDARY, compact = true) { DebugLog.clear() }
         lines = mono("")
         scope.launch { DebugLog.entries.collect(::render) }
+    }
+
+    /** FR-25: what Skynet holds right now (mic, camera, audio focus, model, sensors…) and any leaks. */
+    private fun LinearLayout.heldResources() {
+        label("Held resources")
+        val box = mono("")
+        scope.launch {
+            while (isActive) {
+                val leaks = Resources.checkLeaks()
+                box.text = Resources.summary() +
+                    if (leaks.isEmpty()) "" else "\n⚠ over budget: " + leaks.joinToString { "${it.kind}/${it.owner}" }
+                delay(1000)
+            }
+        }
+        pop("Release all (as Stop does)", Style.SECONDARY, compact = true) {
+            host.toast("Released ${Resources.releaseAll("debug: release all")}")
+        }
     }
 
     private fun format(entries: List<DebugLog.Entry>): String {

@@ -72,6 +72,9 @@ object KillSwitch {
         // Live task card, ongoing notification and lock-screen panel go away at once.
         runCatching { com.skynet.jarvis.agent.TaskUi.shutdown() }
 
+        // Mic, camera, audio focus, AI model, sensors: everything registered is released now (FR-25).
+        Resources.releaseAll("kill switch", includeSticky = true)
+
         // 0. Power engine: stop every signal listener, and switch location back off if Skynet turned it on
         runCatching { PowerEngine.shutdownForKillSwitch(app) }
 

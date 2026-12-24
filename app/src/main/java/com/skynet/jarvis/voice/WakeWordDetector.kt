@@ -17,6 +17,8 @@ import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Perf
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -37,7 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
  * noise floor (plus 300 ms of pre-roll) reach the Vosk decoder. In a quiet room that skips most
  * of the decoding work. The mic itself stays open while started (it's the cheap part).
  *
- * Audit.expect/unexpect(MICROPHONE, "Wake word") brackets exactly the time the mic is open.
+ * Audit.expect/unexpect(MICROPHONE, "Wake word") brackets exactly the time the mic is open, and so
+ * does a sticky MIC handle in [Resources] (a stop leaves it; the kill switch closes it).
  */
 class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit) {
 
@@ -45,6 +48,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
     private var loop: Loop? = null
     private var lastWake = 0L
     private val main = Handler(Looper.getMainLooper())
+    private val mic = Resources.slot(ResKind.MIC, "wake word")
 
     val modelDir: File get() = File(ctx.getExternalFilesDir("models"), "vosk")
     val modelPresent: Boolean get() = File(modelDir, "am").exists() || File(modelDir, "conf").exists()
@@ -67,6 +71,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
             val rec = Recognizer(m, RATE.toFloat(), """["$WORD", "[unk]"]""")
             Audit.expect(Category.MICROPHONE, "Wake word")
             loop = Loop(rec).also { it.start() }
+            mic.acquire(budgetMs = null, sticky = true) { main.post { stop() } }
         }.onFailure {
             Log.e("Skynet", "wake word start failed", it)
             if (loop == null) Audit.unexpect(Category.MICROPHONE, "Wake word")
@@ -79,6 +84,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
         loop = null
         l.running = false
         if (Thread.currentThread() !== l) runCatching { l.join(600) }
+        mic.release()
         Audit.unexpect(Category.MICROPHONE, "Wake word")
     }
 

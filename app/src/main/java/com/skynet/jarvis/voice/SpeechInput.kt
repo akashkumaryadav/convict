@@ -18,6 +18,8 @@ import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.core.Prefs
+import com.skynet.jarvis.core.ResKind
+import com.skynet.jarvis.core.Resources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -34,11 +36,15 @@ import kotlin.coroutines.resume
  *    it, or it's a clear yes/no) and stays unchanged for `stableMs`, it is committed immediately;
  *  - [keepWarm]: the recognizer is created once and reused across turns (saves the bind each time).
  *    Call [release] when done (the voice service does).
+ *
+ * FR-25: the mic is registered with [Resources] for exactly the time a listen is open (under
+ * [task], so a task that ends with the mic still open is reported); a forced release cancels it.
  */
 class SpeechInput(
     private val ctx: Context,
     private val prefs: Prefs,
     private val keepWarm: Boolean = false,
+    private val task: String? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var warm: SpeechRecognizer? = null // main thread only
@@ -133,10 +139,12 @@ class SpeechInput(
                 var lastPartial: String? = null
                 var commit: Runnable? = null
                 var silenceCutoff: Runnable? = null
+                var mic = 0L
 
                 fun finish(text: String?, healthy: Boolean, stop: Boolean) {
                     if (done) return
                     done = true
+                    Resources.release(mic)
                     Audit.unexpect(Category.MICROPHONE, purpose)
                     commit?.let(main::removeCallbacks)
                     silenceCutoff?.let(main::removeCallbacks)
@@ -145,6 +153,9 @@ class SpeechInput(
                     main.post { recycle(sr, healthy) }
                 }
 
+                mic = Resources.acquire(ResKind.MIC, "speech: $purpose", task) {
+                    main.post { lastError = "stopped"; finish(null, healthy = false, stop = true) }
+                }
                 sr.setRecognitionListener(object : RecognitionListener {
                     override fun onResults(results: Bundle?) {
                         val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()

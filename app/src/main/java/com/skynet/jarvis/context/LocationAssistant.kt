@@ -106,6 +106,9 @@ class LocationAssistant(private val ctx: Context, private val armMotion: (Boolea
 
     private suspend fun askTurnOn() {
         if (!prefs.locationAssistant || snoozed || LocationControl.isOn(ctx)) return
+        PowerEngine.plan.value.decision(Capability.LOCATION_ASSISTANT).takeIf { it.mode == CapMode.PAUSED }?.let {
+            DebugLog.log("POWER", "leaving home: not asking — ${it.en}"); return
+        }
         if (ctx.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             DebugLog.log("POWER", "leaving home: background location not granted, not asking"); return
         }

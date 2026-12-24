@@ -27,6 +27,12 @@ class JarvisApp : Application() {
         graph.scope.launch { delay(5_000); NetConsent.checkTraffic(graph.netLog) }
     }
 
+    /** FR-26: memory pressure feeds the power policy (the AI model also unloads itself on critical). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.skynet.jarvis.context.PowerEngine.onTrimMemory(level)
+    }
+
     companion object {
         lateinit var instance: JarvisApp
             private set

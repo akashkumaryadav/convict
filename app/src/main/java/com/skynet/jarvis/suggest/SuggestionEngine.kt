@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
+import com.skynet.jarvis.context.Capability
 import com.skynet.jarvis.context.PowerEngine
 import com.skynet.jarvis.context.PresenceTracker
 import com.skynet.jarvis.context.Situation
@@ -185,10 +186,12 @@ object SuggestionEngine {
         val all = (live() + habitCards).distinctBy { it.id }
             .filter { SuggestionPolicy.canShow(it, now, never, snoozed) }
             .sortedByDescending { it.timeSensitive }
-        _cards.value = if (prefs.proactiveCards) all.take(MAX_CARDS) else emptyList()
+        // FR-26: hot phone → proactive suggestions pause (the reason shows in Setup → Battery).
+        val allowed = PowerEngine.plan.value.allows(Capability.SUGGESTIONS)
+        _cards.value = if (prefs.proactiveCards && allowed) all.take(MAX_CARDS) else emptyList()
         // You're looking at the app (open / Setup): the cards are enough, no notification on top.
         val inApp = reason == REASON_APP_OPEN || reason == REASON_SETUP
-        if (prefs.proactiveNotifications && !inApp) all.filter { it.timeSensitive }.forEach { notifyIfAllowed(it, now) }
+        if (prefs.proactiveNotifications && allowed && !inApp) all.filter { it.timeSensitive }.forEach { notifyIfAllowed(it, now) }
         scheduleNext(now)
     }
 

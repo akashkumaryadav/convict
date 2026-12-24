@@ -6,7 +6,10 @@ package com.skynet.jarvis.ui.screens
 
 import android.widget.LinearLayout
 import com.skynet.jarvis.actions.A11y
+import com.skynet.jarvis.context.CapMode
 import com.skynet.jarvis.context.Home
+import com.skynet.jarvis.context.MemoryPressure
+import com.skynet.jarvis.context.Thermal
 import com.skynet.jarvis.context.LocationControl
 import com.skynet.jarvis.context.Plan
 import com.skynet.jarvis.context.PowerEngine
@@ -102,8 +105,13 @@ private fun renderPower(box: LinearLayout, s: Situation, p: Plan) = with(box) {
         where, if (s.screenOn) "screen on" else "screen off", if (s.charging) "charging" else "on battery",
         "headphones".takeIf { s.headphones }, "car".takeIf { s.carAudio }, "face down".takeIf { s.faceDown },
         "location ${if (s.locationOn) "on" else "off"}",
+        "thermal ${s.thermal.name.lowercase()}".takeIf { s.thermal > Thermal.NONE },
+        "memory ${s.memory.name.lowercase()}".takeIf { s.memory > MemoryPressure.NORMAL },
+        "battery saver".takeIf { s.powerSave }, "battery low".takeIf { s.batteryLow },
     )
     mono("Now: " + bits.joinToString(" · "))
+    // FR-26: what the phone's heat, memory or battery is holding back right now, and why.
+    p.caps.values.filter { it.mode != CapMode.RUN }.forEach { status(if (it.mode == CapMode.PAUSED) false else null, it.en) }
     status(p.wakeWord && JarvisService.running, "Wake word — ${if (!JarvisService.running) "service off" else p.wakeWhy}")
     val total = WakeWordDetector.framesTotal.get()
     if (total > 200) muted("Voice gate: recognizer ran on ${(WakeWordDetector.framesDecoded.get() * 100 / total)}% of audio", 4)
