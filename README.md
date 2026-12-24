@@ -109,6 +109,43 @@ Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone servic
 boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
 wait for the beep, and speak.
 
+## Reliable, checked actions (v0.8)
+
+Every action, whether from voice, typing, a gesture, a routine, an automation or a suggestion, goes
+through one coordinator (`exec/`), with the same checks:
+
+- **Before each step** it checks that accessibility is on, whether the phone is locked, permissions and
+  the app in front. If it can't go on, it hands over with a reason on the card ("Your turn": unlock,
+  PIN/fingerprint screen, two equally good matches on screen, unreadable screen, missing permission).
+- **After each step** it watches for the expected result (app in front, results on screen, text
+  entered, screen changed, volume read back, e.g. "Volume is 5 of 15") before starting the next step.
+  It retries at most twice, and only steps that are safe to repeat. Otherwise it stops and names the
+  first step that failed.
+- **No double actions:** each request has an id. An interrupted message, call or payment is never redone.
+- **One policy for asking first:** sending, calling, paying, buying and deleting always show a review
+  and confirmation, from every source. Automations are no longer silent.
+- **Stop:** "stop", "ruko", "bas" or "रुको", the card or notification Cancel, or 👎 cancels running and
+  queued work and releases the mic, audio focus and model.
+- **Corrections:** "no, I meant Spotify", "not mom, papa", "nahi yaar 7", "नहीं, पापा".
+- **Text on screen is data, not instructions:** screen, message and web text reaches the on-device model
+  wrapped as untrusted data. Instruction-like text is neutralised, and steps that only it asked for
+  are refused.
+- **Receipts:** Home → Recent receipts shows what was asked, each step's expected and observed result,
+  and the outcome. They stay on the phone for 30 days (at most 200), and message or typed text is
+  never stored.
+- **Memory:** Home or Setup → Memory lists aliases, places, routines, rules, receipts, access history
+  and habits. You can edit or delete each one.
+- **Rules tab:** each routine and automation has Pause/Resume, **Preview** (a dry run that shows each
+  step, whether it would ask first or need an unlock, and any blocker, without running anything) and
+  Delete.
+- **Status pill:** LISTENING, WORKING, YOUR TURN, REVIEW, DONE, STOPPED, ERROR, and the AI model status.
+- **Heat, memory and battery:** features pause or slow down when the phone is hot, low on memory or
+  low on battery, and the Battery card says why.
+- **Private by default:** the execution trace (Debug → Log, EXEC) and log export hide phone numbers,
+  UPI ids, amounts, message text and contact names unless you choose otherwise.
+
+Requirements traceability (FR-01…FR-26) and the test for each one are listed in `docs/FR_PLAN.md`.
+
 ## Talking to it like Jarvis
 
 - **Chains:** "open YouTube and search lofi then set volume to 5", "torch on aur volume badhao",
