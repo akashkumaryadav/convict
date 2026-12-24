@@ -125,7 +125,7 @@ class TaskCardView(
         status.text = statusText(t)
         status.setTextColor(when (t.phase) {
             Phase.FAILED -> MUTED_RED
-            Phase.YOUR_TURN -> Neo.ACCENT
+            Phase.YOUR_TURN, Phase.HANDED_OFF -> Neo.ACCENT
             else -> Neo.MUTED
         })
         paintOrb(t.phase)
@@ -188,7 +188,7 @@ class TaskCardView(
     private fun statusText(t: TaskState): String = when (t.phase) {
         Phase.LISTENING -> "Skynet · listening"
         Phase.WORKING -> if (t.steps.size > 1) "Working · ${t.doneCount}/${t.steps.size}" else "Working"
-        Phase.YOUR_TURN -> "Your turn"
+        Phase.YOUR_TURN, Phase.HANDED_OFF -> "Your turn"
         Phase.DONE -> if (t.steps.size > 1) "Done · ${t.doneCount}/${t.steps.size}" else "Done"
         Phase.FAILED -> "Didn't finish"
         Phase.CANCELLED -> "Cancelled"

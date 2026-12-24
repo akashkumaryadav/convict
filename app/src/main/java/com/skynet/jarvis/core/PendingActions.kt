@@ -28,4 +28,7 @@ object PendingActions {
     fun take(id: Int): (suspend () -> Unit)? = items.remove(id).also { if (latest == id) latest = null }
 
     fun takeLatest(): (suspend () -> Unit)? = latest?.let { take(it) }
+
+    /** Stop everything: nothing queued may run later. */
+    fun clear() { items.clear(); latest = null }
 }

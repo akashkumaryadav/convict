@@ -20,7 +20,7 @@ object TaskUi {
     fun install(ctx: Context) {
         if (job != null) return
         val g = JarvisApp.graph
-        g.router.unlockGate = LockScreen
+        g.coordinator.unlockGate = LockScreen
         val app = ctx.applicationContext
         job = g.scope.launch(Dispatchers.Main) {
             TaskTracker.shared.state.collect { s ->

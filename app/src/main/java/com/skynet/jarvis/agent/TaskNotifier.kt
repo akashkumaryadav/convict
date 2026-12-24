@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.ui.MainActivity
 
@@ -103,7 +104,9 @@ class TaskActionReceiver : BroadcastReceiver() {
         val acted = when (intent.action) {
             CONFIRM -> tracker.resolve(confirm, true)
             DECLINE -> tracker.resolve(confirm, false)
-            CANCEL -> tracker.cancel(task)
+            // Cancel on the notification = stop everything (running, queued, open questions).
+            CANCEL -> tracker.current?.takeIf { it.id == task && !it.phase.terminal }
+                ?.let { JarvisApp.graph.coordinator.stopAll(); true } ?: false
             else -> false
         }
         DebugLog.log("CARD", "notification ${intent.action?.substringAfterLast('.')} → ${if (acted) "done" else "stale"}")

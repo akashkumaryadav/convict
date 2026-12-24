@@ -81,4 +81,23 @@ class ScreenMatcherTest {
         assertFalse(Safety.allowed("Pay", "यूट्यूब पे गाना चलाओ")) // "पे" here means "on"
         assertTrue(Safety.allowed("Subscriptions", "anything"))
     }
+
+    /** FR-14: more than one comparable match is ambiguous: hand off, don't guess. */
+    @Test fun ambiguous() {
+        val chats = ScreenSnapshot("com.whatsapp", 1080, 2400, listOf(
+            UiNode(0, text = "Mom: are you coming?", l = 0, t = 300, r = 800, b = 360),
+            UiNode(1, desc = "Reply", clickable = true, l = 900, t = 300, r = 1060, b = 380),
+            UiNode(2, text = "Papa: call me", l = 0, t = 500, r = 800, b = 560),
+            UiNode(3, desc = "Reply", clickable = true, l = 900, t = 500, r = 1060, b = 580),
+            UiNode(4, text = "Archive", clickable = true, l = 0, t = 2250, r = 300, b = 2400),
+        ))
+        assertEquals(2, ScreenMatcher.findAll(chats, "reply").size)
+        assertEquals(1, ScreenMatcher.findAll(chats, "archive").size)
+        assertEquals(0, ScreenMatcher.findAll(chats, "settings").size)
+        // A label inside its own clickable row counts once; ordinals pick exactly one item.
+        assertEquals(1, ScreenMatcher.findAll(snap, "Subscriptions").size)
+        assertEquals(1, ScreenMatcher.findAll(snap, "first video").size)
+        // A much better match is not ambiguous with a weak one.
+        assertEquals(listOf(9), ScreenMatcher.findAll(snap, "Subscribe").map { it.i })
+    }
 }

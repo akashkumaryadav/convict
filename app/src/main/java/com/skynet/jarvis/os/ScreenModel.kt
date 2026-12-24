@@ -4,6 +4,8 @@
  */
 package com.skynet.jarvis.os
 
+import com.skynet.jarvis.exec.Risk
+
 /** One interesting element on screen (pure copy of an AccessibilityNodeInfo). */
 data class UiNode(
     val i: Int,
@@ -99,10 +101,37 @@ object ScreenMatcher {
     /** Best tappable element for a spoken target (fuzzy, transliterated), or null. */
     fun find(snap: ScreenSnapshot, target: String, minScore: Int = 55): UiNode? {
         ordinal(target)?.let { return nthItem(snap, it) }
-        val cleaned = fillerWords.replace(target, " ").trim().ifEmpty { target }
-        val q = Fuzzy.key(cleaned)
         var best: UiNode? = null
         var bestScore = 0
+        for ((n, s) in scored(snap, target)) {
+            if (s > bestScore || s == bestScore && best != null && n.area in 1 until best.area) { best = n; bestScore = s }
+        }
+        return best?.takeIf { bestScore >= minScore }
+    }
+
+    /**
+     * Every element that matches [target] about as well as the best one (within [COMPARABLE] points),
+     * one per overlapping group (a label inside its own clickable row counts once). More than one =
+     * ambiguous: the caller hands control to the user instead of guessing (FR-14).
+     */
+    fun findAll(snap: ScreenSnapshot, target: String, minScore: Int = 55): List<UiNode> {
+        ordinal(target)?.let { return listOfNotNull(nthItem(snap, it)) }
+        val hits = scored(snap, target).filter { it.second >= minScore }
+        val top = hits.maxOfOrNull { it.second } ?: return emptyList()
+        val kept = ArrayList<UiNode>()
+        hits.filter { it.second >= top - COMPARABLE }
+            .sortedWith(compareByDescending<Pair<UiNode, Int>> { it.second }.thenBy { it.first.area })
+            .forEach { (n, _) -> if (kept.none { it.contains(n) || n.contains(it) }) kept += n }
+        return kept.sortedWith(compareBy<UiNode> { it.t }.thenBy { it.l })
+    }
+
+    private const val COMPARABLE = 3
+
+    /** Every element with a non-zero match score for [target]. */
+    private fun scored(snap: ScreenSnapshot, target: String): List<Pair<UiNode, Int>> {
+        val cleaned = fillerWords.replace(target, " ").trim().ifEmpty { target }
+        val q = Fuzzy.key(cleaned)
+        val out = ArrayList<Pair<UiNode, Int>>()
         for (n in snap.nodes) {
             if (!n.tappable && n.label.isBlank()) continue
             var s = 0
@@ -111,9 +140,9 @@ object ScreenMatcher {
             if (s == 0) continue
             if (n.tappable) s += 4
             if (n.t < 0 || n.l < 0 || n.t > snap.height) s -= 20 // off-screen
-            if (s > bestScore || s == bestScore && best != null && n.area in 1 until best.area) { best = n; bestScore = s }
+            out += n to s
         }
-        return best?.takeIf { bestScore >= minScore }
+        return out
     }
 
     /**
@@ -163,36 +192,13 @@ object ScreenMatcher {
 
 /**
  * The agent must never send, pay, buy, delete… on its own initiative. A risky button may be pressed
- * only when the user's own words asked for that kind of action.
+ * only when the user's own words asked for that kind of action. The label families and categories
+ * live in [com.skynet.jarvis.exec.Risk] (the single policy); this is the screen-side name for it.
  */
 object Safety {
-    private class Family(val button: Regex, val goal: Regex)
-
-    private fun rx(s: String) = Regex(s, RegexOption.IGNORE_CASE)
-
-    private val families = listOf(
-        Family(rx("\\b(send|reply)\\b|भेजें|भेजो|भेज"), rx("\\b(send|reply|message|bhejo|bhej|text|msg)\\b|भेज|मैसेज")),
-        Family(rx("\\b(pay|payment|proceed to pay|pay now|upi)\\b|भुगतान|पे करें"), rx("\\b(pay|payment|bhugtan)\\b|भुगतान")),
-        Family(rx("\\b(buy|purchase|place order|order now|checkout|check out|add to cart|book now|subscribe|rent)\\b|खरीद|ऑर्डर"),
-            rx("\\b(buy|purchase|order|checkout|book|subscribe|kharido|khareed|rent)\\b|खरीद|ऑर्डर")),
-        Family(rx("\\b(delete|remove|uninstall|clear all|erase|discard|block|report)\\b|डिलीट|हटा|मिटा"),
-            rx("\\b(delete|remove|uninstall|clear|erase|discard|block|report|hatao|mitao)\\b|डिलीट|हटा|मिटा")),
-        Family(rx("\\b(post|publish|share|upload|tweet|go live)\\b|पोस्ट|शेयर"), rx("\\b(post|publish|share|upload|tweet|live)\\b|पोस्ट|शेयर")),
-        Family(rx("\\b(call|video call|voice call|dial)\\b|कॉल"), rx("\\b(call|dial|phone)\\b|कॉल|फोन")),
-        Family(rx("\\b(transfer|withdraw|sell|trade)\\b"), rx("\\b(transfer|withdraw|sell|trade)\\b")),
-    )
-    private val confirmLike = rx("^\\s*((confirm|ok|okay|yes|continue|proceed|allow|agree|accept|submit|place)\\b|पुष्टि|हाँ|ठीक)")
-
     /** Is this label a button that acts in the world (outbound / irreversible)? */
-    fun isRisky(label: String): Boolean = families.any { it.button.containsMatchIn(label) } || confirmLike.containsMatchIn(label)
+    fun isRisky(label: String): Boolean = Risk.ofLabel(label).needsReview
 
     /** May the agent press [label] for this [goal]? */
-    fun allowed(label: String, goal: String): Boolean {
-        if (label.isBlank()) return true
-        val hits = families.filter { it.button.containsMatchIn(label) }
-        if (hits.isNotEmpty()) return hits.all { it.goal.containsMatchIn(goal) }
-        if (confirmLike.containsMatchIn(label)) return families.any { it.goal.containsMatchIn(goal) } ||
-            rx("\\b(confirm|ok|yes|continue|proceed|allow|accept|submit)\\b").containsMatchIn(goal)
-        return true
-    }
+    fun allowed(label: String, goal: String): Boolean = Risk.labelAllowed(label, goal)
 }

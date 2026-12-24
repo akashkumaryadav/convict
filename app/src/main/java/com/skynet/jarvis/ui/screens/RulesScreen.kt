@@ -4,6 +4,10 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.exec.Approval
+import com.skynet.jarvis.exec.Request
+import com.skynet.jarvis.exec.Risk
+import com.skynet.jarvis.exec.Source
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -140,7 +144,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
             label(if (r.enabled) "Routine · say" else "Routine · paused", if (r.enabled) Neo.MUTED else Neo.FAINT)
             text(phrases.joinToString("  ·  ") { "“$it”" }, 18f, if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.heading, bottomDp = 8)
             r.actions.forEachIndexed { i, a ->
-                text("${i + 1}  ${Describe.action(a)}" + if (Routines.sensitive(a)) "  · asks first" else "", 14f,
+                text("${i + 1}  ${Describe.action(a)}" + if (Risk.of(a).needsReview) "  · asks first" else "", 14f,
                     if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.medium, bottomDp = 4)
             }
             val result = muted("", 6).apply { visibility = View.GONE }
@@ -167,13 +171,14 @@ class RulesScreen(host: MainActivity) : Screen(host) {
     private fun testRun(actions: List<Action>, out: TextView) {
         if (actions.isEmpty()) return
         scope.launch {
-            if (Routines.needsConfirmation(actions) && !askYesNo("Run these steps?",
+            val review = Risk.needsReview(actions)
+            if (review && !askYesNo("Run these steps?",
                     actions.joinToString("\n") { "• " + Describe.action(it) } + "\n\nSome steps reach other people.", "Run")) return@launch
-            val e = Routines.engine() ?: return@launch
             out.text = "Running…"
             if (out.visibility != View.VISIBLE) { out.visibility = View.VISIBLE; out.enter(riseDp = 4) }
             Audit.record(Category.OTHER, "Test-ran a routine (${actions.size} steps)", dedupeMs = 0)
-            val reply = Routines.runSteps(e, actions, "en", log = false)
+            val reply = g.coordinator.run(Request(Source.UI, Rule(actions = actions), title = "Test run",
+                approval = if (review) Approval.Given else Approval.Card())).reply
             out.text = reply
             out.enter(riseDp = 4)
         }
@@ -208,7 +213,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
                 val noSteps = muted("No steps yet — add one below.", 10)
                 fun renumber() {
                     for (i in 0 until stepList.childCount) (stepList.getChildAt(i).tag as? TextView)?.text =
-                        "${i + 1}  ${Describe.action(steps[i])}" + if (Routines.sensitive(steps[i])) "  · asks first" else ""
+                        "${i + 1}  ${Describe.action(steps[i])}" + if (Risk.of(steps[i]).needsReview) "  · asks first" else ""
                     noSteps.visibility = if (steps.isEmpty()) View.VISIBLE else View.GONE
                 }
                 fun stepRow(a: Action): View {

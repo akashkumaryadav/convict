@@ -27,7 +27,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import android.view.View
-import com.skynet.jarvis.rules.Routines
 import com.skynet.jarvis.suggest.Suggestion
 import com.skynet.jarvis.suggest.SuggestionEngine
 import com.skynet.jarvis.ui.neo.chips
@@ -163,7 +162,7 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                     val confirm: suspend (String) -> Boolean = { title ->
                         askYesNo(title, s.actions.joinToString("\n") { "• " + Describe.action(it) }, "Do it")
                     }
-                    if (choice == SuggestionEngine.Choice.DO && Routines.needsConfirmation(s.actions) && !confirm(s.title)) return@launch
+                    if (choice == SuggestionEngine.Choice.DO && com.skynet.jarvis.exec.Risk.needsReview(s.actions) && !confirm(s.title)) return@launch
                     list.removeAnimated(me)
                     val r = SuggestionEngine.act(s.id, choice) { true }
                     when (choice) {

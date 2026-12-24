@@ -20,8 +20,10 @@ import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
-import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.core.PendingActions
+import com.skynet.jarvis.agent.TaskTracker
+import com.skynet.jarvis.exec.Request
+import com.skynet.jarvis.exec.Source
 import kotlinx.coroutines.launch
 
 /**
@@ -75,7 +77,12 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
             Audit.record(Category.ACCESSIBILITY, "Gesture: $name → ${plan.description}", pkg, source = "GestureActions", dedupeMs = 1_500)
         }
         if (g is Gesture.Circle) tick() // a light click per dial step, like a detent
-        plan.run()
+        when (plan.target?.type) {
+            // Command phrases are submitted to the Coordinator (full checks); confirm / cancel are controls.
+            TargetType.COMMAND, TargetType.CONFIRM_PENDING, TargetType.CANCEL_PENDING -> plan.run()
+            // Built-ins are latency-critical: the Coordinator's fast path (logged, stoppable, no card).
+            else -> JarvisApp.graph.coordinator.fast(Source.GESTURE, plan.description, plan.run)
+        }
     }
 
     fun plan(g: Gesture, pkg: String = foregroundApp()): GesturePlan {
@@ -125,13 +132,18 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
             TargetType.MEDIA_PREVIOUS -> GesturePlan("Previous track") { mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS); buzz(20) }
             TargetType.CONFIRM_PENDING -> GesturePlan("Confirm latest pending action") {
                 buzz(60)
+                if (answerOpenQuestion(true)) return@GesturePlan
                 val job = PendingActions.takeLatest()
                 if (job == null) DebugLog.log("GESTURE", "confirm: nothing pending")
                 else JarvisApp.graph.scope.launch { job() }
             }
-            TargetType.CANCEL_PENDING -> GesturePlan("Cancel latest pending action") {
+            TargetType.CANCEL_PENDING -> GesturePlan("Cancel latest pending action, or stop everything") {
                 vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 20, 70, 20), -1))
-                DebugLog.log("GESTURE", if (PendingActions.takeLatest() != null) "pending action cancelled" else "cancel: nothing pending")
+                when {
+                    answerOpenQuestion(false) -> Unit
+                    PendingActions.takeLatest() != null -> DebugLog.log("GESTURE", "pending action cancelled")
+                    else -> DebugLog.log("GESTURE", "nothing pending → stop everything (${JarvisApp.graph.coordinator.stopAll()} cancelled)")
+                }
             }
             TargetType.DISARM -> GesturePlan("Disarm (hold open palm to re-arm)") { onDisarm(); buzz(15) }
             TargetType.STOP_GESTURES -> GesturePlan("Exit gesture mode") {
@@ -191,10 +203,17 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         return GesturePlan(desc, drivesOtherApp = true) { runCommand(text) }
     }
 
+    /** 👍 / 👎 answers the task card's open "Shall I?" question, if there is one. */
+    private fun answerOpenQuestion(yes: Boolean): Boolean {
+        val c = TaskTracker.shared.current?.confirmation ?: return false
+        val won = TaskTracker.shared.resolve(c.id, yes)
+        DebugLog.log("GESTURE", "${if (yes) "👍" else "👎"} answered \"${c.question}\" → ${if (won) "done" else "stale"}")
+        return won
+    }
+
     /**
-     * Runs a phrase through the normal pipeline. Anything outbound (messages, calls, payments,
-     * automations) is never run silently: it becomes a pending action with a "Yes" notification,
-     * also confirmable with a 👍 gesture.
+     * Runs a phrase through the Coordinator like a voice command. Anything outbound or destructive is
+     * never run silently: the task card / notification asks first (👍 also confirms, 👎 declines).
      */
     private fun runCommand(text: String) {
         val now = SystemClock.uptimeMillis()
@@ -213,18 +232,11 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
                 toast("Gesture command not understood: “$text”")
                 return@launch
             }
-            val what = a.description ?: text
-            if (GestureCommands.outbound(a)) {
-                val id = PendingActions.add {
-                    val reply = graph.router.execute(rule, a.lang)
-                    DebugLog.log("GESTURE", "confirmed command \"$text\" → $reply")
-                }
-                Notifications.actionable(app, "Gesture asks: $what. Shall I? (👍 also confirms)", "Yes, do it", id)
-                DebugLog.log("GESTURE", "command \"$text\" is outbound → waiting for confirmation")
-            } else {
-                val reply = runCatching { graph.router.execute(rule, a.lang) }.getOrElse { "Failed: ${it.message}" }
-                DebugLog.log("GESTURE", "command \"$text\" → $reply (${a.source})")
-            }
+            val r = graph.coordinator.run(Request(
+                Source.GESTURE, rule, a.lang, id = "gesture:$k:${now / COMMAND_DEBOUNCE_MS}",
+                title = a.description ?: text, summary = "Gesture asks: ${a.description ?: text}",
+            ))
+            DebugLog.log("GESTURE", "command \"$text\" → ${r.status}: ${r.reply} (${a.source})")
         }
     }
 

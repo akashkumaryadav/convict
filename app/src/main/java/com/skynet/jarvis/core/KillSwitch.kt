@@ -69,7 +69,8 @@ object KillSwitch {
             .commit()
         Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
 
-        // Live task card, ongoing notification and lock-screen panel go away at once.
+        // Anything running or queued stops; the live task card, notification and lock-screen panel go away.
+        runCatching { g.coordinator.stopAll() }
         runCatching { com.skynet.jarvis.agent.TaskUi.shutdown() }
 
         // 0. Power engine: stop every signal listener, and switch location back off if Skynet turned it on

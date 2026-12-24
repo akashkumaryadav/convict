@@ -63,23 +63,5 @@ class TaskLabelsTest {
         assertTrue(TaskLabels.showsCard(now(Action.Volume(1)), needsConfirmation = true))
     }
 
-    @Test fun sensitiveWhileLocked() {
-        // Quick: run from the lock screen.
-        listOf(
-            now(Action.Volume(1)), now(Action.Media("play_pause")), now(Action.SystemCmd("flashlight_on")),
-            now(Action.SystemCmd("volume_pct_30")), now(Action.SpendQuery("today")), now(Action.Speak("It's 7 pm")),
-            now(Action.ListRules), now(Action.SystemCmd("flashlight_off"), Action.Media("pause")),
-            Rule(trigger = Trigger.Time(7), actions = listOf(Action.Notify("gym"))), // a reminder
-        ).forEach { assertFalse(it.toString(), LockPolicy.needsUnlock(it)) }
-        // Sensitive: ask for an unlock first.
-        listOf(
-            now(Action.Call("papa")), now(Action.SendMessage(listOf("mom"), "hi")), now(Action.Pay("shop", 1.0)),
-            now(Action.Reply("ok")), now(Action.OpenApp("whatsapp")), now(Action.ScreenAct("read my messages")),
-            now(Action.Tap("first video")), now(Action.TypeText("hi")), now(Action.Scroll("down")),
-            now(Action.SystemCmd("back")), now(Action.SystemCmd("settings")), now(Action.SystemCmd("screenshot")),
-            now(Action.Remember("papa", "Rajesh")), now(Action.CancelRule("gym")),
-            now(Action.Volume(1), Action.Call("papa")), // one sensitive step is enough
-            Rule(trigger = Trigger.Time(7), actions = listOf(Action.SendMessage(listOf("mom"), "good morning"))),
-        ).forEach { assertTrue(it.toString(), LockPolicy.needsUnlock(it)) }
-    }
+    // What may run on the lock screen is exec.Risk's call now: see RiskTest.lockScreen (same table).
 }

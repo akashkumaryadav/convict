@@ -17,7 +17,6 @@ import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Perf
 import com.skynet.jarvis.core.Prefs
-import com.skynet.jarvis.rules.actsOnYourBehalf
 import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -81,6 +80,8 @@ class VoiceSession(
                         return
                     }
                     if (SessionContext.isSessionEnd(heard)) {
+                        // "bas" / "stop" also stops anything still running or queued (automations…).
+                        if (com.skynet.jarvis.brain.StopCommand.matches(heard)) router.stop()
                         DebugLog.log("VOICE", "conversation closed: \"$heard\"")
                         closeCue()
                         return

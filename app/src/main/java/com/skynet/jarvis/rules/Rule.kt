@@ -137,19 +137,6 @@ sealed interface Action {
     data class CancelRule(val match: String) : Action
 }
 
-/**
- * True when the action could act in the owner's name inside another app (submit typed text, press a
- * Send/Pay-like button, or a screen goal that mentions such things). Callers should confirm first,
- * like SendMessage.
- */
-fun Action.actsOnYourBehalf(): Boolean = when (this) {
-    is Action.TypeText -> submit
-    is Action.Tap -> com.skynet.jarvis.os.Safety.isRisky(target)
-    is Action.ScreenAct -> com.skynet.jarvis.os.Safety.isRisky(goal) ||
-        Regex("\\b(send|pay|buy|order|delete|post|share|call)\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal)
-    else -> false
-}
-
 val RuleJson = Json {
     classDiscriminator = "type"
     ignoreUnknownKeys = true

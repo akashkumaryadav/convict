@@ -116,49 +116,19 @@ class TaskTrackerTest {
         assertNull(t.current)
     }
 
-    @Test fun screenPlanReplacesASingleStep() {
-        t.begin("in youtube search lofi", listOf("In youtube search lofi"), showCard = true)
-        t.stepRunning(0)
-        t.plan("in youtube search lofi", listOf("Open Youtube", "Search “lofi”"))
-        assertEquals(listOf("Open Youtube", "Search “lofi”"), task.steps.map { it.label })
-        t.planStep(0, StepState.RUNNING); t.planStep(0, StepState.DONE)
-        t.planStep(1, StepState.RUNNING); t.planStep(1, StepState.FAILED, "not found")
-        assertEquals(listOf(StepState.DONE, StepState.FAILED), task.steps.map { it.state })
-        assertEquals("not found", task.steps[1].reason)
-    }
-
-    @Test fun singleActionFailureKeepsThePlannedStepsReason() {
-        t.begin("open clock and tap send", listOf("Open clock and tap send"), showCard = true)
-        t.stepRunning(0)
-        t.plan("open clock and tap send", listOf("Open Clock", "Tap “send”"))
-        t.planStep(0, StepState.DONE); t.planStep(1, StepState.RUNNING)
-        t.planStep(1, StepState.FAILED, "I can't see send on the screen.")
-        t.failCurrent("I can't see send on the screen.")
-        assertEquals(listOf(StepState.DONE, StepState.FAILED), task.steps.map { it.state })
-        // Without a planned failure, the running step takes the reason.
-        t.begin("call papa", listOf("Call Papa"), showCard = true)
-        t.stepRunning(0)
-        t.failCurrent("I couldn't find papa in your contacts.")
-        assertEquals(StepState.FAILED, task.steps[0].state)
-        assertEquals("I couldn't find papa in your contacts.", task.steps[0].reason)
-    }
-
-    @Test fun screenPlanInsideAChainUsesTheDetailLine() {
-        t.begin("chain", listOf("Torch on", "On screen: x"), showCard = true)
-        t.stepDone(0); t.stepRunning(1)
-        t.plan("x", listOf("Tap “A”", "Tap “B”"))
-        t.planStep(1, StepState.RUNNING)
-        assertEquals(2, task.steps.size)
-        assertEquals("On screen: Tap “B” (2/2)", task.detail)
-    }
-
-    @Test fun screenPlanWithoutATaskStartsOne() {
-        t.plan("goal", listOf("a", "b"))
-        assertEquals(Phase.WORKING, task.phase)
-        assertTrue(task.showCard)
-        assertEquals(2, task.steps.size)
+    // The screen agent's scripted plan is now ordinary Coordinator steps (see CoordinatorTest
+    // .screenGoalRunsInTheSameLoop); only the model's open-ended steps are appended here.
+    @Test fun modelStepsAreAppended() {
+        t.begin("goal", listOf("a", "b"), showCard = true)
         assertEquals(2, t.addStep("c") + 0)
         assertEquals(StepState.RUNNING, task.steps[2].state)
+    }
+
+    @Test fun oneStepCanChangeAlone() {
+        t.begin("goal", listOf("a", "b", "c"), showCard = true)
+        t.step(1, StepState.FAILED, "not found")
+        assertEquals(listOf(StepState.PENDING, StepState.FAILED, StepState.PENDING), task.steps.map { it.state })
+        assertEquals("not found", task.steps[1].reason)
     }
 
     // ── confirmation: card vs voice ──
