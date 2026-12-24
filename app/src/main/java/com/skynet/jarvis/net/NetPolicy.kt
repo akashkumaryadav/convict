@@ -4,6 +4,8 @@
  */
 package com.skynet.jarvis.net
 
+import com.skynet.jarvis.core.Redact
+
 /**
  * The rules every network request must pass. Pure Kotlin so it's unit-tested.
  * Skynet only ever talks to these domains, only over HTTPS, and only to download models.
@@ -34,9 +36,6 @@ object NetPolicy {
     /** The Hugging Face token is only ever sent to huggingface.co itself — never to CDNs or anyone else. */
     fun sendsToken(host: String) = host.lowercase() == "huggingface.co"
 
-    /** Strips query strings (CDN URLs carry signatures) so the log is safe to show/share. */
-    fun redact(url: String): String {
-        val q = url.indexOf('?')
-        return if (q < 0) url else url.substring(0, q) + "?…"
-    }
+    /** Strips query strings (CDN URLs carry signatures) so the log is safe to show/share: see [Redact.url]. */
+    fun redact(url: String): String = Redact.url(url)
 }

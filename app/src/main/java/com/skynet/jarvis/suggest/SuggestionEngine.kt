@@ -149,6 +149,13 @@ object SuggestionEngine {
 
     fun neverCount() = never().size
 
+    /** The activity log for the Memory screen (FR-18): deleting an entry also drops the habits learned from it. */
+    val habitStore: HabitStore = object : HabitStore {
+        override fun all(): List<LogEntry> = if (::log.isInitialized) log.all() else emptyList()
+        override fun delete(entry: LogEntry) { log.delete(entry); habits = emptyList(); habitsAt = 0L }
+        override fun clear() = forgetLearned()
+    }
+
     /** Setup → "Forget what Skynet learned". */
     fun forgetLearned() {
         log.clear(); habits = emptyList(); habitsAt = 0L

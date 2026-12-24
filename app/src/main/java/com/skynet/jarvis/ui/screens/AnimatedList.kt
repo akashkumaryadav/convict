@@ -95,3 +95,25 @@ suspend fun Screen.askYesNo(title: String, message: String, yes: String = "Yes")
             .show()
         cont.invokeOnCancellation { d.dismiss() }
     }
+
+/** One-line text dialog as a suspend call: the entered text, or null when cancelled. */
+suspend fun Screen.askText(title: String, initial: String, hint: String, yes: String = "Save"): String? =
+    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        var done = false
+        fun finish(v: String?) { if (!done && cont.isActive) { done = true; cont.resumeWith(Result.success(v)) } }
+        val field = android.widget.EditText(host).apply {
+            setText(initial); this.hint = hint; setSelection(initial.length); isSingleLine = true
+            setTextColor(com.skynet.jarvis.ui.neo.Neo.TEXT); setHintTextColor(com.skynet.jarvis.ui.neo.Neo.FAINT)
+        }
+        val box = android.widget.FrameLayout(host).apply {
+            val p = com.skynet.jarvis.ui.neo.Neo.dp(host, 22); setPadding(p, com.skynet.jarvis.ui.neo.Neo.dp(host, 8), p, 0)
+            addView(field)
+        }
+        val d = android.app.AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setView(box)
+            .setPositiveButton(yes) { _, _ -> finish(field.text.toString()) }
+            .setNegativeButton("Cancel") { _, _ -> finish(null) }
+            .setOnDismissListener { finish(null) }
+            .show()
+        cont.invokeOnCancellation { d.dismiss() }
+    }

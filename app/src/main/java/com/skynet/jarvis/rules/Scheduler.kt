@@ -15,10 +15,10 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Exact alarms for time-triggered rules ("every day at 7am"). Survives doze. */
-class Scheduler(private val ctx: Context) {
+class Scheduler(private val ctx: Context) : Alarms {
     private val am = ctx.getSystemService(AlarmManager::class.java)
 
-    fun schedule(ruleId: String, t: Trigger.Time) {
+    override fun schedule(ruleId: String, t: Trigger.Time) {
         val now = LocalDateTime.now()
         var next = now.withHour(t.hour.coerceIn(0, 23)).withMinute(t.minute.coerceIn(0, 59))
             .withSecond(0).withNano(0)
@@ -34,7 +34,7 @@ class Scheduler(private val ctx: Context) {
         }
     }
 
-    fun cancel(ruleId: String) = am.cancel(pi(ruleId))
+    override fun cancel(ruleId: String) = am.cancel(pi(ruleId))
 
     fun dayMatches(repeat: String, date: LocalDate = LocalDate.now()): Boolean {
         val weekend = date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY

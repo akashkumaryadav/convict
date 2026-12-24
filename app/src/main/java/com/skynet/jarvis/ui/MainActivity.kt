@@ -38,6 +38,8 @@ import com.skynet.jarvis.ui.neo.Motion
 import com.skynet.jarvis.ui.screens.DebugScreen
 import com.skynet.jarvis.ui.screens.GesturesScreen
 import com.skynet.jarvis.ui.screens.HomeScreen
+import com.skynet.jarvis.ui.screens.MemoryScreen
+import com.skynet.jarvis.ui.screens.ReceiptsScreen
 import com.skynet.jarvis.ui.screens.MoneyScreen
 import com.skynet.jarvis.ui.screens.RulesScreen
 import com.skynet.jarvis.ui.screens.Screen
@@ -47,7 +49,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -81,16 +84,50 @@ class MainActivity : ComponentActivity() {
         current?.onShown()
     }
 
+    private var exportPrivate = false
     private val exportLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val withPrivate = exportPrivate
+        exportPrivate = false
         if (uri != null) lifecycleScope.launch {
-            runCatching { com.skynet.jarvis.core.LogExport.writeTo(this@MainActivity, uri) }
-                .onSuccess { toast("Logs exported (${it / 1024} KB)") }
+            runCatching { com.skynet.jarvis.core.LogExport.writeTo(this@MainActivity, uri, withPrivate) }
+                .onSuccess { toast("Logs exported (${it / 1024} KB)${if (withPrivate) " — with private details" else ""}") }
                 .onFailure { toast("Export failed: ${it.message}") }
         }
     }
 
-    /** Save debug + access + internet logs to a file you choose. */
-    fun exportLogs() = exportLauncher.launch(com.skynet.jarvis.core.LogExport.suggestedName())
+    /**
+     * Save debug + access + internet logs to a file you choose. Redacted (FR-22) unless you tick
+     * "include private details", which warns first.
+     */
+    fun exportLogs() {
+        val box = android.widget.CheckBox(this).apply {
+            text = "Include private details"; setTextColor(Neo.TEXT); textSize = 14f
+            buttonTintList = android.content.res.ColorStateList.valueOf(Neo.ACCENT)
+        }
+        val warn = TextView(this).apply {
+            text = "Phone numbers, UPI IDs, amounts, message text and saved contact names are redacted. " +
+                "Tick the box only if you need them, and share the file carefully."
+            setTextColor(Neo.MUTED); textSize = 13f
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Neo.dp(context, 22); setPadding(p, Neo.dp(context, 8), p, 0)
+            addView(warn); addView(box)
+        }
+        box.setOnCheckedChangeListener { _, on ->
+            warn.setTextColor(if (on) Neo.WARN else Neo.MUTED)
+            warn.text = if (on) "⚠ The file will contain names, numbers, amounts and message previews from your phone. Anyone you share it with can read them."
+                else "Phone numbers, UPI IDs, amounts, message text and saved contact names are redacted. Tick the box only if you need them, and share the file carefully."
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Export logs").setView(body)
+            .setPositiveButton("Choose file") { _, _ ->
+                exportPrivate = box.isChecked
+                exportLauncher.launch(com.skynet.jarvis.core.LogExport.suggestedName())
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
 
     private var pendingContact: ((ContactRef) -> Unit)? = null
     /** System contact picker: works even without the Contacts permission (one-time access to the picked row). */
@@ -137,29 +174,54 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        lifecycleScope.launch {
-            while (isActive) {
-                val on = JarvisService.running
-                val gest = GestureService.running
-                val label = when {
-                    on && gest -> "●  LISTENING · ✋"
-                    on -> "●  LISTENING"
-                    gest -> "✋  GESTURES"
-                    else -> "○  OFF"
-                }
-                // Only animate real changes: a quick settle-in, not a flash every poll.
-                if (statusPill.text.toString() != label && statusPill.text.isNotEmpty() && Motion.enabled(this@MainActivity)) {
-                    statusPill.scaleX = 0.92f; statusPill.scaleY = 0.92f; statusPill.alpha = 0.4f
-                    statusPill.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(Motion.MEDIUM).setInterpolator(Motion.EASE).start()
-                }
-                statusPill.text = label
-                statusPill.setTextColor(if (on || gest) Neo.BG else Neo.MUTED)
-                statusPill.background = Neo.box(if (on || gest) Neo.ACCENT else Neo.BG, if (on || gest) Neo.ACCENT else Neo.STROKE, 1, this@MainActivity)
-                delay(800)
-            }
-        }
+        lifecycleScope.launch { drivePill() }
         go(intent?.getIntExtra(EXTRA_TAB, TAB_HOME) ?: TAB_HOME)
         if (KillSwitch.isOff(this)) offerTurnOn()
+    }
+
+    /**
+     * FR-20 / FR-12: the pill follows the assistant state (and briefly the model status) as it changes,
+     * keeps ON / OFF visible when idle, and polls the services' on/off flags.
+     */
+    private suspend fun drivePill() {
+        val model = JarvisApp.graph.llm.status
+        var kind = model.kind
+        var kindSince = android.os.SystemClock.elapsedRealtime()
+        val tracker = com.skynet.jarvis.agent.TaskTracker.shared
+        var state = tracker.assistant.value
+        var stateSince = kindSince - StatusPill.RESULT_MS - 1 // an old result from before the app opened doesn't flash
+        var last: Pill? = null
+        while (lifecycleScope.isActive) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (model.kind != kind) { kind = model.kind; kindSince = now }
+            if (tracker.assistant.value != state) { state = tracker.assistant.value; stateSince = now }
+            val pill = StatusPill.of(state, JarvisService.running, GestureService.running, kind, now - kindSince, now - stateSince)
+            if (pill != last) { paintPill(pill, animate = last != null); last = pill }
+            // Wake on a state change right away; otherwise re-check the service flags now and then.
+            kotlinx.coroutines.withTimeoutOrNull(400) {
+                kotlinx.coroutines.flow.merge(tracker.assistant, model.flow)
+                    .drop(2).first()
+            }
+        }
+    }
+
+    private fun paintPill(p: Pill, animate: Boolean) {
+        val (fill, stroke, ink) = when (p.tone) {
+            PillTone.OFF -> Triple(Neo.BG, Neo.STROKE, Neo.MUTED)
+            PillTone.ON -> Triple(Neo.ACCENT, Neo.ACCENT, Neo.BG)
+            PillTone.BUSY -> Triple(Neo.SURFACE_2, Neo.ACCENT, Neo.ACCENT)
+            PillTone.ATTENTION -> Triple(Neo.WARN, Neo.WARN, Neo.BG)
+            PillTone.ERROR -> Triple(Neo.BG, Neo.CRIT, Neo.CRIT)
+        }
+        // Only animate real changes: a quick settle-in, not a flash every poll.
+        if (animate && Motion.enabled(this)) {
+            statusPill.scaleX = 0.92f; statusPill.scaleY = 0.92f; statusPill.alpha = 0.4f
+            statusPill.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(Motion.MEDIUM).setInterpolator(Motion.EASE).start()
+        }
+        statusPill.text = p.text
+        statusPill.contentDescription = "Status: " + p.text.substringAfter("  ")
+        statusPill.setTextColor(ink)
+        statusPill.background = Neo.box(fill, stroke, 1, this)
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -241,9 +303,18 @@ class MainActivity : ComponentActivity() {
      * @param kind preselect a gesture (opens its target picker); @param pkg preselect an app scope;
      * @param customId open one of your recorded gestures' picker instead.
      */
-    fun openGestures(kind: GestureKind? = null, pkg: String? = null, customId: String? = null) {
+    fun openGestures(kind: GestureKind? = null, pkg: String? = null, customId: String? = null) =
+        openSub(GesturesScreen(this, kind, pkg, customId))
+
+    /** Memory (FR-18): everything Skynet remembers, to inspect, correct and delete. From Home and Setup. */
+    fun openMemory() = openSub(MemoryScreen(this))
+
+    /** Receipts (FR-21): what each request asked for and what really happened. From Home and Memory. */
+    fun openReceipts() = openSub(ReceiptsScreen(this))
+
+    private fun openSub(screen: Screen) {
         if (currentIndex >= 0) returnTo = currentIndex
-        show(GesturesScreen(this, kind, pkg, customId), SUB_SCREEN)
+        show(screen, SUB_SCREEN)
     }
 
     private fun show(screen: Screen, index: Int) {

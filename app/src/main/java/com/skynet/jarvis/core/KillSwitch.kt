@@ -25,7 +25,6 @@ import com.skynet.jarvis.events.SmsReceiver
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.models.ModelDownloadService
 import com.skynet.jarvis.net.NetConsent
-import com.skynet.jarvis.rules.Trigger
 import com.skynet.jarvis.voice.JarvisService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -127,7 +126,7 @@ object KillSwitch {
             runCatching { pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP) }
         }
         withContext(Dispatchers.IO) {
-            g.ruleStore.all().forEach { r -> (r.trigger as? Trigger.Time)?.let { g.scheduler.schedule(r.id, it) } }
+            g.ruleControl.rescheduleAll() // active time rules only: paused ones stay silent
             g.places.registerAll()
         }
         val s = sp(app)

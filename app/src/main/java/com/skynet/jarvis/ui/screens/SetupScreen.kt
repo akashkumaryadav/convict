@@ -70,6 +70,11 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         voiceCard(root)
         peopleCard(root)
         placesCard(root)
+        root.card(accentTop = Neo.ACCENT) {
+            label("Your data · Memory")
+            muted("See, correct and delete what Skynet remembers: nicknames, places, routines, receipts, access history and learned habits.", 10)
+            pop("Open Memory", Style.PRIMARY, compact = true, bottomDp = 0) { host.openMemory() }
+        }
         preferencesCard(root)
         suggestionsCard(root)
         batteryCard(root)
@@ -523,7 +528,10 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         chips(listOf("All", "⚠ Flagged") + cats.map { it.label }, 0) { show(it) }
         show(0)
         pop("Export all logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
-        pop("Clear access log", Style.SECONDARY, compact = true, bottomDp = 0) { scope.launch { Audit.dao().clear() } }
+        pop("Delete single entries (Memory)", Style.SECONDARY, compact = true) { host.openMemory() }
+        pop("Clear access log", Style.SECONDARY, compact = true, bottomDp = 0) {
+            host.confirm("Clear the whole access log?", "Deletes every entry. New accesses are still recorded.", "Clear") { scope.launch { Audit.dao().clear() } }
+        }
     }
 
     private fun renderAudit(list: LinearLayout, entries: List<AuditEntry>) {

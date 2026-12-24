@@ -60,6 +60,7 @@ interface AuditDao {
     @Query("SELECT COUNT(*) FROM access_log WHERE severity != 'INFO' AND time >= :since") fun flaggedSince(since: Long): Flow<Int>
     @Query("DELETE FROM access_log WHERE time < :before") suspend fun prune(before: Long)
     @Query("DELETE FROM access_log") suspend fun clear()
+    @Query("DELETE FROM access_log WHERE id = :id") suspend fun delete(id: Long)
 }
 
 /** Own file, like the internet log, so it can't be lost to a main-DB migration. */

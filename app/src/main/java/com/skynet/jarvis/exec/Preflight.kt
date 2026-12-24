@@ -25,9 +25,7 @@ sealed interface Gate {
 class Preflight(private val probe: DeviceProbe) {
     /** @param inApp the app the previous steps left in front ("open YouTube, then tap Library"). */
     fun check(step: PlannedStep, inApp: String?): Gate {
-        if (needsAccessibility(step) && !probe.a11yOn) return Gate.Blocked(Handoff.Permission(Handoff.ACCESSIBILITY))
-        permission(step)?.let { if (!probe.hasPermission(it)) return Gate.Blocked(Handoff.Permission(it)) }
-        if (probe.locked && step.risk.needsUnlock) return Gate.NeedsUser(Handoff.Unlock)
+        capabilities(step).let { if (it != Gate.Go) return it }
         if (!step.actsOnScreen && step.tapTarget == null) return Gate.Go
 
         if (inApp != null) {
@@ -41,6 +39,17 @@ class Preflight(private val probe: DeviceProbe) {
             val options = probe.tapCandidates(target)
             if (options.size > 1) return Gate.NeedsUser(Handoff.AmbiguousTarget(target, options))
         }
+        return Gate.Go
+    }
+
+    /**
+     * The checks that don't depend on what will be on screen at run time: accessibility, permissions,
+     * lock state. Also what a routine preview (dry run) shows.
+     */
+    fun capabilities(step: PlannedStep): Gate {
+        if (needsAccessibility(step) && !probe.a11yOn) return Gate.Blocked(Handoff.Permission(Handoff.ACCESSIBILITY))
+        permission(step)?.let { if (!probe.hasPermission(it)) return Gate.Blocked(Handoff.Permission(it)) }
+        if (probe.locked && step.risk.needsUnlock) return Gate.NeedsUser(Handoff.Unlock)
         return Gate.Go
     }
 

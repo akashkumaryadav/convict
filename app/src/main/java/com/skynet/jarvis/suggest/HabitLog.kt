@@ -12,12 +12,19 @@ import com.skynet.jarvis.rules.RuleJson
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 
+/** What habit learning remembers, as the Memory screen sees it (inspect, delete one, delete all). */
+interface HabitStore {
+    fun all(): List<LogEntry>
+    fun delete(entry: LogEntry)
+    fun clear()
+}
+
 /**
  * Skynet's own activity log for habit learning: what you asked it to do and when. App-private file,
  * never exported, never leaves the phone; 35 days / 3000 entries at most. Message texts, typed text,
  * payments and taps are never logged (see [learnable]).
  */
-class HabitLog(ctx: Context) {
+class HabitLog(ctx: Context) : HabitStore {
     private val file = File(ctx.filesDir, "habit_log.json")
     private val lock = Any()
     private var entries: MutableList<LogEntry>? = null
@@ -31,7 +38,13 @@ class HabitLog(ctx: Context) {
         return list.toMutableList().also { entries = it }
     }
 
-    fun all(): List<LogEntry> = synchronized(lock) { loaded().toList() }
+    override fun all(): List<LogEntry> = synchronized(lock) { loaded().toList() }
+
+    /** Forget one entry (Memory screen, FR-18). */
+    override fun delete(entry: LogEntry) = synchronized(lock) {
+        val list = loaded()
+        if (list.remove(entry)) save(list, System.currentTimeMillis())
+    }
 
     /**
      * A command you ran. Chain steps arriving within [MERGE_MS] of each other become one entry
@@ -67,7 +80,7 @@ class HabitLog(ctx: Context) {
         save(list, now)
     }
 
-    fun clear() = synchronized(lock) { entries = mutableListOf(); file.delete() }
+    override fun clear() = synchronized(lock) { entries = mutableListOf(); file.delete(); Unit }
 
     private var lastWasStep = false
     private var lastStepAt = 0L

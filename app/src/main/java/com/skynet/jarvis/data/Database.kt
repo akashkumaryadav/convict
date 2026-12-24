@@ -15,6 +15,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "rules")
@@ -39,7 +41,12 @@ data class PlaceEntity(
     val radiusM: Float = 75f,
     val upiId: String? = null,
     val payeeName: String? = null,
-)
+) {
+    companion object {
+        /** How a place name is stored: "My Regular Shop " → "regular shop". */
+        fun key(name: String) = name.lowercase().trim().removePrefix("my ").trim()
+    }
+}
 
 @Entity(tableName = "txns", indices = [Index("timestamp")])
 data class TxnEntity(
@@ -67,6 +74,7 @@ interface AliasDao {
     @Query("SELECT * FROM aliases") suspend fun all(): List<AliasEntity>
     @Query("SELECT * FROM aliases WHERE alias = :alias") suspend fun get(alias: String): AliasEntity?
     @Upsert suspend fun upsert(alias: AliasEntity)
+    @Query("DELETE FROM aliases WHERE alias = :alias") suspend fun delete(alias: String)
 }
 
 @Dao
@@ -89,8 +97,8 @@ interface TxnDao {
 }
 
 @Database(
-    entities = [RuleEntity::class, AliasEntity::class, PlaceEntity::class, TxnEntity::class],
-    version = 1,
+    entities = [RuleEntity::class, AliasEntity::class, PlaceEntity::class, TxnEntity::class, ReceiptEntity::class],
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -98,9 +106,30 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun aliasDao(): AliasDao
     abstract fun placeDao(): PlaceDao
     abstract fun txnDao(): TxnDao
+    abstract fun receiptDao(): ReceiptDao
 
     companion object {
+        /** Never destructive: every version bump adds a migration here (your rules, people and places stay). */
+        val MIGRATIONS: Array<Migration> = arrayOf(Migrations.V1_TO_V2)
+
         fun get(ctx: Context): AppDatabase =
-            Room.databaseBuilder(ctx, AppDatabase::class.java, "skynet.db").build()
+            Room.databaseBuilder(ctx, AppDatabase::class.java, "skynet.db").addMigrations(*MIGRATIONS).build()
+    }
+}
+
+/** Schema changes, as plain SQL (exportSchema is off, so these mirror Room's generated CREATE statements exactly). */
+object Migrations {
+    /** v0.8.0: receipts (FR-21). */
+    const val CREATE_RECEIPTS = "CREATE TABLE IF NOT EXISTS `receipts` (`id` TEXT NOT NULL, `requestId` TEXT NOT NULL, " +
+        "`source` TEXT NOT NULL, `title` TEXT NOT NULL, `startedAt` INTEGER NOT NULL, `endedAt` INTEGER NOT NULL, " +
+        "`status` TEXT NOT NULL, `handoff` TEXT, `reply` TEXT, `fast` INTEGER NOT NULL, `repeats` INTEGER NOT NULL, " +
+        "`steps` TEXT NOT NULL, PRIMARY KEY(`id`))"
+    const val INDEX_RECEIPTS = "CREATE INDEX IF NOT EXISTS `index_receipts_startedAt` ON `receipts` (`startedAt`)"
+
+    val V1_TO_V2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(CREATE_RECEIPTS)
+            db.execSQL(INDEX_RECEIPTS)
+        }
     }
 }

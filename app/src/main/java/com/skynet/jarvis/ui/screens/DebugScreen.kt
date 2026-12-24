@@ -413,7 +413,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Live log ─────────────────────────
     private fun LinearLayout.log() {
-        val filters = listOf("All", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS", "POWER", "RES")
+        val filters = listOf("All", "EXEC", "PERF", "VOICE", "BRAIN", "EVENT", "RULE", "ACTION", "GESTURE", "NET", "ACCESS", "POWER", "RES")
         var f = 0
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {
@@ -422,6 +422,18 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         }
         heldResources()
         pop("Export logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
+        // FR-22: redacted by default; private details only for local viewing, off again after a restart.
+        text("Private details", 14f, Neo.TEXT, Neo.medium)
+        val privacyNote = muted("")
+        fun notePrivacy() {
+            privacyNote.text = if (DebugLog.showPrivate) "⚠ Showing phone numbers, amounts, message text and names on this screen. Resets when Skynet restarts."
+                else "Hidden: phone numbers, UPI IDs, amounts, message text and saved contact names are redacted."
+            privacyNote.setTextColor(if (DebugLog.showPrivate) Neo.WARN else Neo.MUTED)
+        }
+        notePrivacy()
+        chips(listOf("Hidden", "Show private details"), if (DebugLog.showPrivate) 1 else 0) { i ->
+            DebugLog.showPrivate = i == 1; notePrivacy(); render(DebugLog.entries.value)
+        }
         chips(filters, 0) { i -> f = i; render(DebugLog.entries.value) } // filter row above what it filters
         pop("Clear", Style.SECONDARY, compact = true) { DebugLog.clear() }
         lines = mono("")
@@ -447,6 +459,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     private fun format(entries: List<DebugLog.Entry>): String {
         val fmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-        return entries.joinToString("\n") { "${fmt.format(Date(it.time))} ${it.tag.padEnd(7)} ${it.msg}" }
+        val private = DebugLog.showPrivate
+        return entries.joinToString("\n") { "${fmt.format(Date(it.time))} ${it.tag.padEnd(7)} ${it.text(private)}" }
     }
 }

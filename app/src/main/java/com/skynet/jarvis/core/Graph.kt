@@ -9,7 +9,10 @@ import com.skynet.jarvis.actions.ActionExecutor
 import com.skynet.jarvis.brain.CommandRouter
 import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.brain.RuleCompiler
+import com.skynet.jarvis.audit.Audit
+import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.data.AppDatabase
+import com.skynet.jarvis.data.RoomReceiptSink
 import com.skynet.jarvis.events.Places
 import com.skynet.jarvis.exec.ActionLedger
 import com.skynet.jarvis.exec.AndroidProbe
@@ -21,6 +24,7 @@ import com.skynet.jarvis.finance.Ledger
 import com.skynet.jarvis.models.ModelManager
 import com.skynet.jarvis.net.Net
 import com.skynet.jarvis.net.NetLogDatabase
+import com.skynet.jarvis.rules.RuleControl
 import com.skynet.jarvis.rules.RuleEngine
 import com.skynet.jarvis.rules.RuleStore
 import com.skynet.jarvis.rules.Scheduler
@@ -28,6 +32,7 @@ import com.skynet.jarvis.voice.Speaker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Hand-wired dependency graph. One instance per process, owned by [JarvisApp]. */
 class Graph(context: Context) {
@@ -45,6 +50,8 @@ class Graph(context: Context) {
 
     val ruleStore = RuleStore(db.ruleDao())
     val scheduler = Scheduler(app)
+    /** Pause / resume / delete routines and automations (FR-23). */
+    val ruleControl = RuleControl(ruleStore, scheduler) { Audit.record(Category.OTHER, it, dedupeMs = 0) }
     val ledger = Ledger(db.txnDao())
     val budget = BudgetWatcher(app, prefs, ledger, speaker)
     val finance = Finance(ledger, budget, llm, events)
@@ -54,13 +61,24 @@ class Graph(context: Context) {
     /** The one way Skynet acts: voice, typed, routines, automations, suggestions and gestures. */
     val coordinator = Coordinator(
         executor = actions, probe = AndroidProbe(app), ledger = ActionLedger(PrefsLedgerStore(app)),
+        // FR-21: receipts survive restarts; one writer thread keeps the writes in order.
+        receipts = RoomReceiptSink(db.receiptDao(), CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))),
         saver = ruleEngine, scope = scope,
     ).apply {
-        trace = { DebugLog.log("EXEC", it) }
+        // FR-22: structured JSON lines, redacted unless Debug → "Show private details".
+        trace = { e -> DebugLog.log("EXEC", e.toJson(redact = true, names = DebugLog.privateNames), e.toJson(redact = false)) }
         // Stop also drops anything waiting for a 👍 (queued WhatsApp sends).
         addStopHook { PendingActions.clear() }
         addStopHook { com.skynet.jarvis.core.Resources.releaseAll("stop") } // FR-25
     }
+    /** Inspect, correct and delete what Skynet remembers (FR-18). */
+    val memoryStore = MemoryStore(
+        db.aliasDao(), db.placeDao(), ruleControl, coordinator.receipts,
+        access = { if (Audit.ready) Audit.dao() else null },
+        habitStore = com.skynet.jarvis.suggest.SuggestionEngine.habitStore,
+        onPlacesChanged = { places.registerAll() },
+        note = { Audit.record(Category.OTHER, it, dedupeMs = 0) },
+    )
     val compiler = RuleCompiler(llm, memory, places)
     val router = CommandRouter(compiler, coordinator)
 
@@ -71,6 +89,7 @@ class Graph(context: Context) {
 
     init {
         Replies.bind(prefs)
+        scope.launch { runCatching { DebugLog.privateNames = memory.all().map { it.displayName }.toSet() } }
         events.subscribe { ruleEngine.onEvent(it) }
         events.subscribe { if (it is Event.PlaceEntered) places.onEntered(it.place) }
         com.skynet.jarvis.rules.Routines.bind(ruleStore, scope)

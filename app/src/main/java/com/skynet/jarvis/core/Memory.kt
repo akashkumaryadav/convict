@@ -47,6 +47,7 @@ class Memory(private val ctx: Context, private val dao: AliasDao) {
     /** From the system contact picker. */
     suspend fun saveAlias(alias: String, c: ContactRef) {
         dao.upsert(AliasEntity(canonical(alias), c.name, c.phone))
+        DebugLog.privateNames += c.name
         Audit.record(Category.CONTACTS, "Saved nickname", "${canonical(alias)} → ${c.name}")
     }
 

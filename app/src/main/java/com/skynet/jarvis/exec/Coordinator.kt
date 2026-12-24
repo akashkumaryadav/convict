@@ -106,8 +106,8 @@ class Coordinator(
     @Volatile var unlockGate: UnlockGate = UnlockGate.None
     /** An action you asked for completed (habit learning; only for [Request.learn]). */
     @Volatile var onExecuted: ((Action) -> Unit)? = null
-    /** Debug log line sink. */
-    @Volatile var trace: (String) -> Unit = {}
+    /** Structured trace sink (FR-22): JSON lines, redacted by the sink unless you ask for private details. */
+    @Volatile var trace: (TraceEvent) -> Unit = {}
 
     /** IDLE / LISTENING / WORKING / NEEDS_INPUT / REVIEW / COMPLETED / STOPPED / ERROR (FR-20). */
     val state: StateFlow<AssistantState> get() = tracker.assistant
@@ -130,7 +130,7 @@ class Coordinator(
     suspend fun run(req: Request): RunResult {
         val admission = ledger.admit(req.id)
         if (admission == ActionLedger.Admission.Duplicate) {
-            trace("duplicate request ${req.id} (${req.source}) dropped")
+            trace(TraceEvent(req.id, req.source, "duplicate", label = req.title, outcome = "dropped"))
             record(req, emptyList(), ReceiptStatus.DUPLICATE, null, null, wallClock())
             return RunResult(ReceiptStatus.DUPLICATE, "", null)
         }
@@ -155,6 +155,12 @@ class Coordinator(
         }
     }
 
+    /**
+     * Dry run (FR-23 preview): the steps [rule] would take, each with its expectation, risk and any
+     * blocker, against the phone as it is now. Nothing is executed, queued, recorded or shown on the card.
+     */
+    fun preview(rule: Rule): RulePreview = RulePreview.of(rule, planner.plan(rule.actions), preflight)
+
     /** Fire and forget (automations, gestures, notification buttons). */
     fun submit(req: Request, then: (RunResult) -> Unit = {}): Job = scope.launch { then(run(req)) }
 
@@ -164,9 +170,9 @@ class Coordinator(
      * [stopAll] so a dial or repeat already in flight doesn't undo the stop.
      */
     fun fast(source: Source, label: String, block: () -> Unit): Boolean {
-        if (clock.now() < haltedUntil) { trace("fast $label skipped: just stopped"); return false }
+        if (clock.now() < haltedUntil) { trace(TraceEvent(null, source, "fast", label = label, outcome = "skipped: just stopped")); return false }
         val at = wallClock()
-        val status = runCatching(block).fold({ ReceiptStatus.COMPLETED }, { trace("fast $label failed: ${it.message}"); ReceiptStatus.FAILED })
+        val status = runCatching(block).fold({ ReceiptStatus.COMPLETED }, { trace(TraceEvent(null, source, "fast", label = label, outcome = "failed: ${it.message}")); ReceiptStatus.FAILED })
         receipts.record(Receipt(UUID.randomUUID().toString(), source, label, at, wallClock(),
             listOf(StepReceipt(label, Expectation.Nothing.describe(), "dispatched", if (status == ReceiptStatus.COMPLETED) StepStatus.OK else StepStatus.FAILED)),
             status, fast = true))
@@ -184,14 +190,14 @@ class Coordinator(
         jobs.forEach { it.job.cancel() }
         if (jobs.isNotEmpty() || tracker.current?.confirmation != null) tracker.cancel()
         stopHooks.forEach { runCatching { it() } }
-        trace("stop: ${jobs.size} request(s) cancelled")
+        trace(TraceEvent(null, null, "stop", outcome = "${jobs.size} request(s) cancelled"))
         return jobs.size
     }
 
     /** You started talking: an automation waiting for your answer gives way (it can fire again). */
     private fun supersedeAutomationsWaitingForAnswer() {
         active.filter { it.running && it.waitingForUser && it.req.source.automatic }.forEach {
-            trace("superseded: ${it.req.title}")
+            trace(TraceEvent(it.req.id, it.req.source, "superseded", label = it.req.title))
             it.job.cancel()
         }
     }
@@ -299,7 +305,7 @@ class Coordinator(
         }
 
         private suspend fun reopen(app: String) {
-            trace("${app} is not in front: re-opening it")
+            trace(TraceEvent(req.id, req.source, "reopen", label = app, outcome = "not in front: re-opening it"))
             safeRun(Step.Do(Action.OpenApp(app)))
             verifier.verify(Expectation.AppInFront(app))
         }
@@ -324,12 +330,16 @@ class Coordinator(
                     }
                 }
                 if (!a.ok && a.handoff == null && retry.shouldRetry(s, a.failure, retries)) {
-                    trace("retry ${retries + 1}/${retry.maxRetries}: ${s.label} (${a.spoken})")
+                    trace(TraceEvent(req.id, req.source, "retry", i, s.label, s.risk, s.expectation.describe(),
+                        "${retries + 1}/${retry.maxRetries}: ${a.spoken}"))
                     clock.sleep(retry.backoffMs(retries))
                     retries++
                     continue
                 }
-                return a.copy(attempts = retries + 1, millis = clock.now() - t0)
+                return a.copy(attempts = retries + 1, millis = clock.now() - t0).also { done ->
+                    val r = done.receipt(s)
+                    trace(TraceEvent(req.id, req.source, "step", i, s.label, s.risk, r.expected, "${r.status}: ${r.observed}", done.millis))
+                }
             }
         }
 
@@ -353,7 +363,7 @@ class Coordinator(
             val done = mine.filter { it < i }.map { steps[it].describe }
             tracker.step(i, StepState.FAILED, a.spoken)
             mine.filter { it > i }.forEach { tracker.step(it, StepState.SKIPPED) }
-            trace("grammar step failed (${a.spoken}); the model finishes \"${st.goal}\"")
+            trace(TraceEvent(req.id, req.source, "model_finishes", i, s.label, s.risk, outcome = "grammar step failed (${a.spoken}); the model finishes \"${st.goal}\""))
             val m = safeRun(Step.ModelGoal(st.goal, done))
             stepReceipts[i] = a.receipt(s).copy(status = if (m.ok) StepStatus.SKIPPED else StepStatus.FAILED,
                 observed = (a.observed ?: a.spoken ?: "failed") + if (m.ok) "; the model finished it" else "")
@@ -439,7 +449,8 @@ class Coordinator(
             }
             ledger.finish(req.id)
             record(req, receipts(), status, handoff, reply, startedAt)
-            trace("${req.source} \"${req.title}\" → $status${if (reply.isNotBlank()) ": $reply" else ""}")
+            trace(TraceEvent(req.id, req.source, "result", label = req.title, outcome = "$status${if (reply.isNotBlank()) ": $reply" else ""}",
+                ms = wallClock() - startedAt))
             return RunResult(status, reply, said, handoff)
         }
 

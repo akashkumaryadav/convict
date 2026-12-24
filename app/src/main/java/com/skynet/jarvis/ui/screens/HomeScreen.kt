@@ -116,6 +116,8 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 }
             }
         }
+        receiptsCard(this)
+
         text("Skynet ${com.skynet.jarvis.BuildConfig.VERSION_NAME}  ·  ${com.skynet.jarvis.core.Author.COPYRIGHT}",
             11f, Neo.FAINT, bottomDp = 4).gravity = android.view.Gravity.CENTER
     }
@@ -179,6 +181,22 @@ class HomeScreen(host: MainActivity) : Screen(host) {
             }
             chips(more.map { it.first }, selected = -1) { i -> act(more[i].second) }
         }
+    }
+
+    /** FR-21: the last few receipts; tap one for its steps. Links to all receipts and to Memory (FR-18). */
+    private fun receiptsCard(root: LinearLayout) = root.card {
+        label("Recent receipts")
+        val list = column().apply { smoothList() }
+        val rows = KeyedRows<com.skynet.jarvis.exec.Receipt>(list, { it.id }) { r -> receiptCard(host, r, flat = true, onDelete = null) }
+        val empty = muted("Nothing yet. Each request leaves a receipt: what you asked and what really happened.")
+        scope.launch {
+            g.coordinator.receipts.updates.collect { all ->
+                val shown = all.filter { !it.fast }.take(3)
+                rows.submit(shown)
+                empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+        chips(listOf("All receipts", "Memory"), selected = -1) { i -> if (i == 0) host.openReceipts() else host.openMemory() }
     }
 
     private fun greeting(): String = when (LocalTime.now().hour) {

@@ -67,11 +67,11 @@ class RuleEngine(
     suspend fun onEvent(event: Event) {
         val now = System.currentTimeMillis()
         for (rule in store.all()) {
-            if (rule.expiresAt != null && now > rule.expiresAt) {
-                store.delete(rule.id)
-                continue
+            when (RuleControl.firing(rule, now)) {
+                RuleControl.Firing.EXPIRED -> { store.delete(rule.id); continue }
+                RuleControl.Firing.PAUSED -> continue
+                RuleControl.Firing.ACTIVE -> Unit
             }
-            if (!rule.enabled) continue
             val ctx = match(rule, event) ?: continue
             DebugLog.log("RULE", "fired: ${Describe.rule(rule)}")
 

@@ -36,7 +36,7 @@ class Places(private val ctx: Context, private val dao: PlaceDao) {
     private val fused = LocationServices.getFusedLocationProviderClient(ctx)
     private val geo = LocationServices.getGeofencingClient(ctx)
 
-    private fun key(name: String) = name.lowercase().trim().removePrefix("my ").trim()
+    private fun key(name: String) = PlaceEntity.key(name)
 
     @SuppressLint("MissingPermission")
     suspend fun current(): Location? {

@@ -34,7 +34,7 @@ object Routines {
     }
 
     /** Display name: the first phrase. */
-    fun name(rule: Rule): String = (rule.trigger as? Trigger.Phrase)?.phrases?.firstOrNull() ?: Describe.rule(rule)
+    fun name(rule: Rule): String = RuleControl.name(rule)
 
     /** Audit + habit learning for a routine that is about to run. */
     fun noteRan(rule: Rule) {

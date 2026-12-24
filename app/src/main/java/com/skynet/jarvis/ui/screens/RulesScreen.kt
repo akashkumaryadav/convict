@@ -19,7 +19,6 @@ import com.skynet.jarvis.brain.FastParser
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.RoutinePhrases
-import com.skynet.jarvis.rules.Routines
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.Trigger
 import com.skynet.jarvis.ui.MainActivity
@@ -121,20 +120,17 @@ class RulesScreen(host: MainActivity) : Screen(host) {
     // ── automation cards ──
 
     private fun ruleCard(list: LinearLayout, r: Rule): View = detachedRow(host) {
-        card {
-            label(Describe.trigger(r.trigger), Neo.MUTED)
-            text(r.actions.joinToString("\n") { "→  " + Describe.action(it) }, 15f, Neo.TEXT, Neo.medium, bottomDp = 8)
+        card(accentTop = if (r.enabled) null else Neo.FAINT) {
+            label(Describe.trigger(r.trigger) + if (r.enabled) "" else "  ·  paused", if (r.enabled) Neo.MUTED else Neo.FAINT)
+            text(r.actions.joinToString("\n") { "→  " + Describe.action(it) }, 15f, if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.medium, bottomDp = 8)
             val tags = buildList {
+                if (!r.enabled) add("Paused")
                 add(if (r.once) "Runs once" else "Repeats")
                 r.validFor?.let { add("Valid $it") }
-                if (r.trigger is Trigger.Time) add("Scheduled")
+                if (r.trigger is Trigger.Time && r.enabled) add("Scheduled")
             }
             muted(tags.joinToString("  ·  "), 10)
-            val me = this
-            pop("Delete", Style.SECONDARY, compact = true, bottomDp = 0) {
-                list.removeAnimated(me)
-                scope.launch { g.ruleStore.delete(r.id); g.scheduler.cancel(r.id) }
-            }
+            ruleControls(this, list, this, r)
         }
     }
 
@@ -148,23 +144,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
                     if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.medium, bottomDp = 4)
             }
             val result = muted("", 6).apply { visibility = View.GONE }
-            chips(listOf("On", "Paused"), if (r.enabled) 0 else 1) { i ->
-                scope.launch { g.ruleStore.save(r.copy(enabled = i == 0)) }
-            }
-            val me = this
-            chips(listOf("Edit", "Test run", "Delete"), selected = -1) { i ->
-                when (i) {
-                    0 -> openEditor(r)
-                    1 -> testRun(r.actions, result)
-                    2 -> {
-                        list.removeAnimated(me)
-                        scope.launch {
-                            g.ruleStore.delete(r.id)
-                            Audit.record(Category.OTHER, "Deleted routine \"${Routines.name(r)}\"", dedupeMs = 0)
-                        }
-                    }
-                }
-            }
+            ruleControls(this, list, this, r, listOf("Edit" to { openEditor(r) }, "Test run" to { testRun(r.actions, result) }))
         }
     }
 

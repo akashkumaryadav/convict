@@ -16,7 +16,6 @@ import com.skynet.jarvis.core.Event
 import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.core.PendingActions
 import com.skynet.jarvis.core.dispatchAsync
-import com.skynet.jarvis.rules.Trigger
 
 /** Bank SMS → spending ledger (and SMS rules). */
 class SmsReceiver : BroadcastReceiver() {
@@ -77,7 +76,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         dispatchAsync {
-            ruleStore.all().forEach { r -> (r.trigger as? Trigger.Time)?.let { scheduler.schedule(r.id, it) } }
+            ruleControl.rescheduleAll() // active time rules only: paused ones stay silent
             places.registerAll()
             com.skynet.jarvis.suggest.SuggestionEngine.refresh("boot") // re-arms the suggestion alarm
             Notifications.info(app, "Tap to start listening for \"Convict\".")
