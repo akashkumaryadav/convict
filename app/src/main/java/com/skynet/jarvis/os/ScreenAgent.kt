@@ -12,13 +12,15 @@ import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Replies
+import com.skynet.jarvis.exec.Untrusted
 import kotlinx.coroutines.delay
 
 /**
  * Multi-step goals inside any app ("in YouTube search lofi and play the first video").
  * 1. Deterministic: the goal grammar turns most goals into steps that run in milliseconds each.
  * 2. Fallback: observe (compact snapshot) → the on-device LLM picks ONE next operation → execute,
- *    at most [MAX_LLM_STEPS] times. Risky buttons (Send/Pay/Buy/…) are refused unless the goal asked.
+ *    at most [MAX_LLM_STEPS] times. Every op passes [AgentGuard] first: risky buttons (Send/Pay/Buy/…)
+ *    are refused unless the goal asked, and so is anything only on-screen text (FR-19) asked for.
  */
 class ScreenAgent(
     private val control: AppControl,
@@ -92,22 +94,21 @@ class ScreenAgent(
             val op = AgentProtocol.parse(reply)
             DebugLog.log("SCREEN", "llm step ${k + 1}: ${reply?.lineSequence()?.firstOrNull()?.take(60)} → $op")
             op ?: return Outcome.fail("I couldn't work out the next step.", "अगला कदम समझ नहीं आया।")
+            // FR-19: the model read untrusted screen text; check the op against the owner's goal first.
+            val verdict = AgentGuard.check(op, goal, cap.snap)
+            if (verdict is AgentGuard.Verdict.Refuse) {
+                Audit.record(Category.ACCESSIBILITY, verdict.audit, "goal: ${goal.take(60)}", dedupeMs = 0)
+                DebugLog.log("SCREEN", "refused $op: ${verdict.audit}")
+                return Outcome(false, verdict.en, verdict.hi, refused = true)
+            }
             Audit.record(Category.ACCESSIBILITY, "Screen task step", summary(op), dedupeMs = 0)
             val row = stepLabel(op)?.let(tracker::addStep) ?: -1
             when (op) {
                 is AgentOp.Tap -> {
-                    val node = op.index?.let { i -> cap.snap.nodes.getOrNull(i) } ?: op.text?.let { ScreenMatcher.find(cap.snap, it) }
+                    val node = (verdict as? AgentGuard.Verdict.Allow)?.node
                         ?: return Outcome.fail("I couldn't find that on screen.", "वो स्क्रीन पर नहीं मिला।")
-                    val label = node.label.ifBlank { node.viewId }
-                    if (!Safety.allowed(label, goal)) {
-                        Audit.record(Category.ACCESSIBILITY, "Refused to press \"${label.take(40)}\"", "goal didn't ask for it", dedupeMs = 0)
-                        return Outcome.fail(
-                            "I stopped before pressing \"${label.take(40)}\". Say it explicitly if you want that.",
-                            "\"${label.take(40)}\" दबाने से पहले रुक गया। चाहिए तो साफ़ कहिए।",
-                        )
-                    }
                     Screen.click(cap, node)
-                    done += "tapped \"${label.take(30)}\""
+                    done += "tapped \"${node.label.ifBlank { node.viewId }.take(30)}\""
                 }
                 is AgentOp.Type -> { control.type(op.text, op.submit); done += "typed ${Screen.preview(op.text)}" }
                 AgentOp.Enter -> {
@@ -119,7 +120,9 @@ class ScreenAgent(
                 is AgentOp.Open -> { control.open(op.app); delay(1_000); done += "opened ${op.app}" }
                 AgentOp.Wait -> { delay(800); done += "waited" }
                 AgentOp.Done -> return Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
-                is AgentOp.Fail -> return Outcome.fail("I couldn't finish: ${op.reason}", "पूरा नहीं हो पाया: ${op.reason}")
+                is AgentOp.Fail -> Untrusted.inline(op.reason, 80).let { why ->
+                    return Outcome.fail("I couldn't finish: $why", "पूरा नहीं हो पाया: $why")
+                }
             }
             if (row >= 0) tracker.stepDone(row)
             delay(SETTLE_MS)

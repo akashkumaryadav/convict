@@ -22,6 +22,7 @@ import com.skynet.jarvis.core.Author
 import com.skynet.jarvis.core.Confirmations
 import com.skynet.jarvis.net.NetConsent
 import kotlinx.coroutines.Job
+import com.skynet.jarvis.brain.ModelStatus
 import com.skynet.jarvis.models.ModelCatalog
 import com.skynet.jarvis.models.ModelDownloadService
 import com.skynet.jarvis.models.ModelKind
@@ -165,6 +166,19 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 describe(s[ModelKind.WAKE]).let { (ok, t) -> status.actionRow(ok, "Wake word", t, null) }
                 describe(s[ModelKind.LLM]).let { (ok, t) -> status.actionRow(ok, "Brain (Gemma)", t, null) }
                 status.actionRow(true, "Hands", "Built into the app", null)
+            }
+        }
+        // FR-12: what the brain is doing right now (loading, ready, timed out, no usable plan…).
+        val brainState = column()
+        scope.launch {
+            g.llm.status.flow.collect { st ->
+                brainState.removeAllViews()
+                val ok = when (st.kind) {
+                    ModelStatus.Kind.READY -> true
+                    ModelStatus.Kind.LOADING -> null
+                    else -> false
+                }
+                brainState.actionRow(ok, "Brain status", g.llm.status.label(), null)
             }
         }
         pop("Download wake word · 36 MB", Style.PRIMARY, compact = true) { host.downloadWithConsent(ModelCatalog.wake) }
