@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.skynet.jarvis.exec.Risk
 import org.junit.Test
 
 class RoutinePhrasesTest {
@@ -121,8 +122,8 @@ class RoutinePhrasesTest {
     }
 
     @Test fun sensitiveStepsNeedConfirmation() {
-        assertFalse(Routines.needsConfirmation(listOf(Action.OpenApp("YouTube"), Action.SystemCmd("dnd_on"))))
-        assertTrue(Routines.needsConfirmation(listOf(Action.OpenApp("YouTube"), Action.Call("mom"))))
-        assertTrue(Routines.needsConfirmation(listOf(Action.SendMessage(listOf("mom"), "home"))))
+        assertFalse(Risk.needsReview(listOf(Action.OpenApp("YouTube"), Action.SystemCmd("dnd_on"))))
+        assertTrue(Risk.needsReview(listOf(Action.OpenApp("YouTube"), Action.Call("mom"))))
+        assertTrue(Risk.needsReview(listOf(Action.SendMessage(listOf("mom"), "home"))))
     }
 }

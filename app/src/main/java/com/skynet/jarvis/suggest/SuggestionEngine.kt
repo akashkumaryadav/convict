@@ -24,6 +24,10 @@ import com.skynet.jarvis.core.Notifications
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Routines
+import com.skynet.jarvis.exec.Approval
+import com.skynet.jarvis.exec.Request
+import com.skynet.jarvis.exec.Risk
+import com.skynet.jarvis.exec.Source
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleJson
 import com.skynet.jarvis.rules.Trigger
@@ -101,7 +105,7 @@ object SuggestionEngine {
         app = g.app
         log = HabitLog(app)
         // Off the caller's thread (typed commands run on the UI thread): the log is a small file.
-        g.ruleEngine.onExecuted = { actions, step -> g.scope.launch(Dispatchers.IO) { log.command(actions, step) } }
+        g.coordinator.onExecuted = { action -> g.scope.launch(Dispatchers.IO) { log.command(listOf(action), true) } }
         Routines.onRoutineRan = { r -> g.scope.launch(Dispatchers.IO) { log.routine(r.id, Routines.name(r), r.actions) } }
         g.scope.launch {
             var prev: Situation? = null
@@ -356,17 +360,19 @@ object SuggestionEngine {
         Notifications.cancel(app, notifId(id))
         val result: String? = when (choice) {
             Choice.DO -> {
-                if (Routines.needsConfirmation(s.actions) && !confirm(s.title)) return null
-                val e = Routines.engine() ?: return null
+                // A readable list of the steps was just approved in the app; a notification button gets the card.
+                val approval = if (Risk.needsReview(s.actions)) { if (!confirm(s.title)) return null; Approval.Given } else Approval.Card()
                 Audit.record(Category.OTHER, "Suggestion acted: ${s.title}", s.detail, dedupeMs = 0)
-                val r = Routines.runSteps(e, s.actions, "en", log = true)
-                s.followUp?.let { e.add(it, "en") }
-                r
+                val day = LocalDate.now(zone).toString()
+                val r = g.coordinator.run(Request(Source.SUGGESTION, Rule(actions = s.actions), id = "suggest:${s.id}:$day",
+                    title = s.title, approval = approval, learn = true))
+                if (r.ok) s.followUp?.let { g.ruleEngine.save(it) }
+                r.reply.ifBlank { null }
             }
             Choice.ROUTINE -> {
                 val t = s.routine ?: return null
                 val rule = Rule(trigger = t, actions = s.actions, once = false)
-                g.ruleEngine.add(rule, "en")
+                g.ruleEngine.save(rule)
                 Audit.record(Category.OTHER, "Suggestion made a routine: ${Describe.rule(rule)}", dedupeMs = 0)
                 "Saved: ${Describe.rule(rule)}"
             }
@@ -419,7 +425,7 @@ object SuggestionEngine {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setTimeoutAfter((s.expiresAt - now).coerceIn(60_000L, 2 * 3600_000L))
         // Sensitive steps (calls…) are only ever run from the app, after you confirm.
-        if (!Routines.needsConfirmation(s.actions)) b.addAction(Notification.Action.Builder(null, "Do it", pi(ACTION_DO, base + 1)).build())
+        if (!Risk.needsReview(s.actions)) b.addAction(Notification.Action.Builder(null, "Do it", pi(ACTION_DO, base + 1)).build())
         else b.addAction(Notification.Action.Builder(null, "Open", open).build())
         b.addAction(Notification.Action.Builder(null, "Not now", pi(ACTION_NOT_NOW, base + 2)).build())
         b.addAction(Notification.Action.Builder(null, "Never", pi(ACTION_NEVER, base + 3)).build())

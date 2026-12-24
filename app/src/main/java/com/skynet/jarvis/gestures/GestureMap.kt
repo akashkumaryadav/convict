@@ -9,7 +9,6 @@ import android.content.SharedPreferences
 import com.skynet.jarvis.brain.Analysis
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
-import com.skynet.jarvis.rules.Action
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,11 +84,6 @@ object GestureCommands {
     /** Pre-analyse (warm the cache). Returns the analysis for the editor to show. */
     suspend fun prepare(text: String): Analysis = analyze(text)
 
-    /**
-     * Must ask before running: anything the router would read back (sends/automations), plus calls,
-     * payments and replies — things that go out in your name.
-     */
-    fun outbound(a: Analysis): Boolean = a.needsConfirmation || a.rule?.actions?.any {
-        it is Action.Call || it is Action.Pay || it is Action.SendMessage || it is Action.Reply
-    } == true
+    /** Will ask before running (exec.Risk: outbound, destructive, or saved for later). */
+    fun outbound(a: Analysis): Boolean = a.needsConfirmation
 }

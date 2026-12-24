@@ -10,7 +10,6 @@ import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.Trigger
-import com.skynet.jarvis.rules.actsOnYourBehalf
 
 /** Human labels for the task card, and which commands deserve one. Pure (unit-tested). */
 object TaskLabels {
@@ -87,31 +86,4 @@ object TaskLabels {
     }
 
     private fun String.cap() = trim().replaceFirstChar { it.uppercase() }
-}
-
-/** What may run from the lock screen without unlocking. Pure (unit-tested). */
-object LockPolicy {
-    /** Torch, volume, media keys, mute: harmless with the phone locked. */
-    private val quickSystem = setOf("flashlight_on", "flashlight_off", "mute", "unmute", "lock")
-
-    /**
-     * True if [r] must wait for an unlock: anything outbound (call / message / reply / pay), opening
-     * an app, reading or controlling the screen, changing automations that act later, or contacts.
-     * Quick answers and device toggles (time, volume, media, torch, reminders, spending, list of
-     * automations) run straight from the lock screen.
-     */
-    fun needsUnlock(r: Rule): Boolean {
-        if (r.trigger !is Trigger.Now) {
-            // A reminder (notify / speak later) is fine; an automation that acts in your name is not.
-            return !r.actions.all { it is Action.Notify || it is Action.Speak }
-        }
-        return r.actions.any(::sensitive)
-    }
-
-    fun sensitive(a: Action): Boolean = when (a) {
-        is Action.Volume, is Action.Media, is Action.Speak, is Action.Notify,
-        is Action.SpendQuery, is Action.SetBudget, Action.ListRules -> false
-        is Action.SystemCmd -> !(a.command in quickSystem || a.command.startsWith("volume_"))
-        else -> true // OpenApp, Tap, TypeText, Scroll, ScreenAct, Call, SendMessage, Pay, Reply, Remember, CancelRule, GestureMode
-    } || a.actsOnYourBehalf()
 }

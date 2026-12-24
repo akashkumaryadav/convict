@@ -11,14 +11,19 @@ import com.skynet.jarvis.core.Event
 import com.skynet.jarvis.core.Prefs
 import com.skynet.jarvis.events.MessagingApps
 import com.skynet.jarvis.events.Places
+import com.skynet.jarvis.exec.Coordinator
+import com.skynet.jarvis.exec.Request
+import com.skynet.jarvis.exec.RuleSaver
+import com.skynet.jarvis.exec.Source
 import com.skynet.jarvis.finance.Ledger
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * Deterministic trigger → action engine. The LLM only *writes* rules; this runs them,
- * so automations are instant, reliable and don't need the model loaded.
+ * Deterministic trigger → action engine. The LLM only *writes* rules; this saves them and, when a
+ * trigger fires, hands the actions to the exec.Coordinator — the same checks, approvals, card and
+ * receipt as a voice command (FR-24) — so automations are instant, reliable and don't need the model.
  */
 class RuleEngine(
     private val store: RuleStore,
@@ -27,32 +32,19 @@ class RuleEngine(
     private val places: Places,
     private val ledger: Ledger,
     private val prefs: Prefs,
-) {
-    /**
-     * Told about every command you ran yourself ("now" rules and chain steps) — the suggestion engine
-     * learns habits from it, on the phone. Never called for automations firing on their own.
-     */
-    @Volatile var onExecuted: ((actions: List<Action>, chainStep: Boolean) -> Unit)? = null
-
-    /** Save (or immediately run, for trigger=Now) a rule. Returns spoken feedback, if any. */
-    suspend fun add(rule: Rule, lang: String): String? {
+    private val coordinator: () -> Coordinator,
+) : RuleSaver {
+    /** Saves a rule that runs later ("now" rules go straight to the Coordinator). */
+    override suspend fun save(rule: Rule) {
         val r = normalize(rule)
-        if (r.trigger is Trigger.Now) {
-            runCatching { onExecuted?.invoke(r.actions, false) }
-            return executor.runAll(r.actions, ActionContext(lang = lang))
-        }
+        require(r.trigger !is Trigger.Now) { "a \"now\" rule is run, not saved" }
         store.save(r)
         when (val t = r.trigger) {
             is Trigger.Time -> scheduler.schedule(r.id, t)
             is Trigger.PlaceEnter -> places.registerAll()
             else -> Unit
         }
-        return null
     }
-
-    /** One step of a chained "now" command; see [ActionExecutor.runStep]. */
-    suspend fun runStep(a: Action, lang: String, settle: Boolean, log: Boolean = true): ActionExecutor.StepResult =
-        executor.runStep(a, ActionContext(lang = lang), settle).also { if (log && it.ok) runCatching { onExecuted?.invoke(listOf(a), true) } }
 
     private fun normalize(rule: Rule): Rule {
         val zone = ZoneId.systemDefault()
@@ -87,10 +79,26 @@ class RuleEngine(
             if (rule.once) store.delete(rule.id)
             if (event is Event.CallEnded) delay(2500) // let the dialer settle before calling again
 
-            executor.runAll(rule.actions, ctx)?.let { executor.speak(it) }
+            // An automation is nobody's voice turn: anything outbound waits for the card / notification.
+            coordinator().submit(Request(
+                source = Source.RULE, rule = Rule(actions = rule.actions), lang = ctx.lang,
+                id = "rule:${rule.id}:${eventKey(event)}", title = Describe.rule(rule), context = ctx,
+            )) { r -> r.spoken?.let(executor::speak) }
 
             val t = rule.trigger
             if (!rule.once && t is Trigger.Time) scheduler.schedule(rule.id, t)
+        }
+    }
+
+    /**
+     * The same event delivered twice within a minute (a re-posted notification, a retried alarm) fires
+     * a rule once; the same message again later is a new event.
+     */
+    private fun eventKey(e: Event): String {
+        val minute = System.currentTimeMillis() / 60_000
+        return when (e) {
+            is Event.NotificationPosted -> "n:${e.key}:${e.text.hashCode()}:$minute"
+            else -> "${e::class.simpleName}:${e.hashCode()}:$minute"
         }
     }
 

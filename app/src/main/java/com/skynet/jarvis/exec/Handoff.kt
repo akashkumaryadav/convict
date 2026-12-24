@@ -1,0 +1,48 @@
+/*
+ * Skynet — © 2026 Akash Kumar Yadav. All rights reserved.
+ * Source: https://github.com/akashkumaryadav/convict
+ */
+package com.skynet.jarvis.exec
+
+/**
+ * The user's turn (FR-08, FR-14): something only they can do, or a choice Skynet must not guess.
+ * Shown on the card as "Your turn" with [en]/[hi] as the reason, and spoken.
+ */
+sealed interface Handoff {
+    val en: String
+    val hi: String
+
+    data object Unlock : Handoff {
+        override val en = "Unlock the phone to continue."
+        override val hi = "आगे बढ़ने के लिए फ़ोन अनलॉक करें।"
+    }
+
+    data object Auth : Handoff {
+        override val en = "This screen wants your PIN, password or fingerprint. Your turn."
+        override val hi = "यह स्क्रीन आपका पिन, पासवर्ड या फिंगरप्रिंट माँग रही है। अब आपकी बारी।"
+    }
+
+    data class AmbiguousTarget(val target: String, val options: List<String>) : Handoff {
+        private val list get() = options.distinct().take(4).joinToString(", ") { "“${it.take(30)}”" }
+        override val en get() = "I see more than one “$target” ($list). Tap the one you want."
+        override val hi get() = "स्क्रीन पर एक से ज़्यादा “$target” हैं ($list)। जो चाहिए उस पर टैप करें।"
+    }
+
+    data object UnsupportedScreen : Handoff {
+        override val en = "I can't read this screen. Your turn."
+        override val hi = "यह स्क्रीन मैं पढ़ नहीं सकता। अब आपकी बारी।"
+    }
+
+    data class Permission(val permission: String) : Handoff {
+        override val en get() = if (permission == ACCESSIBILITY) "Turn on Skynet in Settings → Accessibility, then try again."
+            else "Skynet needs the ${permission.substringAfterLast('.').lowercase().replace('_', ' ')} permission. Allow it in Settings."
+        override val hi get() = if (permission == ACCESSIBILITY) "Settings → Accessibility में Skynet चालू करें, फिर दोबारा कहें।"
+            else "Skynet को ${permission.substringAfterLast('.').lowercase().replace('_', ' ')} की अनुमति चाहिए। Settings में दें।"
+    }
+
+    companion object {
+        /** Not a runtime permission: Skynet's accessibility service. */
+        const val ACCESSIBILITY = "accessibility"
+        const val CALL_PHONE = "android.permission.CALL_PHONE"
+    }
+}

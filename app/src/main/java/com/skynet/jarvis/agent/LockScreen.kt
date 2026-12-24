@@ -12,7 +12,7 @@ import android.content.Context
 import android.content.Intent
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
-import com.skynet.jarvis.brain.UnlockGate
+import com.skynet.jarvis.exec.UnlockGate
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.JarvisApp
 import com.skynet.jarvis.core.Notifications
@@ -25,7 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The phone is locked: quick requests run from the lock-screen panel; anything sensitive
- * ([LockPolicy.needsUnlock]) asks for a real unlock first and continues only if it succeeds.
+ * ([com.skynet.jarvis.exec.Risk.needsUnlock]) asks for a real unlock first and continues only if it succeeds.
  * Every unlock request and every command run without unlocking is recorded in the access log.
  */
 object LockScreen : UnlockGate {

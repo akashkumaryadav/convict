@@ -5,6 +5,7 @@
 package com.skynet.jarvis.agent
 
 import com.skynet.jarvis.core.Lang
+import com.skynet.jarvis.exec.AssistantState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,9 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
 enum class StepState { PENDING, RUNNING, DONE, FAILED, SKIPPED }
 
 enum class Phase {
-    LISTENING, WORKING, YOUR_TURN, DONE, FAILED, CANCELLED;
+    LISTENING, WORKING, YOUR_TURN, DONE, FAILED, CANCELLED,
+    /** Skynet stopped and handed control to the user (unlock, sign-in, ambiguous target…): see the reply. */
+    HANDED_OFF;
 
-    val terminal: Boolean get() = this == DONE || this == FAILED || this == CANCELLED
+    val terminal: Boolean get() = this == DONE || this == FAILED || this == CANCELLED || this == HANDED_OFF
 }
 
 data class TaskStep(val label: String, val state: StepState = StepState.PENDING, val reason: String? = null)
@@ -56,21 +59,29 @@ data class AgentState(
 
 /**
  * The single source of truth for "what is Skynet doing right now". Fed by the real execution path
- * (VoiceSession → CommandRouter → chain steps / ScreenAgent plan); drawn by the floating task card,
- * the lock-screen panel and the ongoing notification. Pure Kotlin (unit-tested); thread-safe.
+ * (VoiceSession → CommandRouter → exec.Coordinator steps); drawn by the floating task card, the
+ * lock-screen panel and the ongoing notification, and summarised as [assistant] (FR-20).
+ * Pure Kotlin (unit-tested); thread-safe.
  */
 class TaskTracker {
     private val _state = MutableStateFlow(AgentState())
     val state: StateFlow<AgentState> = _state.asStateFlow()
+
+    private val _assistant = MutableStateFlow(AssistantState.IDLE)
+    /** The compact state, derived from every change below. */
+    val assistant: StateFlow<AssistantState> = _assistant.asStateFlow()
+
+    /** Every state change goes through here so [assistant] never lags. */
+    private inline fun update(f: (AgentState) -> AgentState) {
+        _state.update(f)
+        _assistant.value = AssistantState.of(_state.value.task)
+    }
 
     private val ids = AtomicInteger(0)
     private val confirmIds = AtomicInteger(0)
     private val lock = Any()
     private var pending: Pair<Int, CompletableDeferred<Boolean>>? = null
     private var canceller: (() -> Unit)? = null
-
-    /** ScreenAgent's plan either IS the task's step list, or (inside a longer chain) only fills the detail line. */
-    private var subPlan: List<String>? = null
 
     val current: TaskState? get() = _state.value.task
 
@@ -79,13 +90,13 @@ class TaskTracker {
     fun sessionStarted() {
         sessionFirstId = ids.get() + 1
         beforeListening = null
-        _state.update { it.copy(sessionActive = true) }
+        update { it.copy(sessionActive = true) }
     }
 
     /** First task id of the current conversation (older results are never brought back). */
     @Volatile private var sessionFirstId = Int.MAX_VALUE
 
-    fun sessionEnded() = _state.update { s ->
+    fun sessionEnded() = update { s ->
         // A "listening" turn with nothing heard gives way to the task before it (its result stays readable).
         s.copy(sessionActive = false, task = s.task?.let { if (it.phase == Phase.LISTENING) beforeListening else it })
     }
@@ -96,8 +107,7 @@ class TaskTracker {
     /** The mic opened for a command. */
     fun listening(): Int {
         val id = ids.incrementAndGet()
-        subPlan = null
-        _state.update {
+        update {
             beforeListening = it.task?.takeIf { t -> t.phase.terminal && t.id >= sessionFirstId }
             it.copy(task = TaskState(id, "Listening…", Phase.LISTENING))
         }
@@ -107,7 +117,7 @@ class TaskTracker {
     fun heard(text: String) = mutate(Phase.LISTENING) { it.copy(transcript = text, title = titleOf(text)) }
 
     /** Nothing was heard: drop the listening task (the previous result, if any, comes back). */
-    fun idle() = _state.update { s -> s.copy(task = s.task?.let { if (it.phase == Phase.LISTENING) beforeListening else it }) }
+    fun idle() = update { s -> s.copy(task = s.task?.let { if (it.phase == Phase.LISTENING) beforeListening else it }) }
 
     // ── task lifecycle ──
 
@@ -116,9 +126,8 @@ class TaskTracker {
      * voice turn (keeps the transcript), else starts a new one.
      */
     fun begin(title: String, steps: List<String>, showCard: Boolean): Int {
-        subPlan = null
         var id = 0
-        _state.update { s ->
+        update { s ->
             val prev = s.task?.takeIf { it.phase == Phase.LISTENING }
             id = prev?.id ?: ids.incrementAndGet()
             s.copy(task = TaskState(
@@ -143,64 +152,43 @@ class TaskTracker {
         })
     }
 
-    /**
-     * The (single-action) command failed as a whole: marks the running step failed with [reason],
-     * unless a step already failed (e.g. ScreenAgent's planned step, with its own reason).
-     */
-    fun failCurrent(reason: String?) = mutateActive { t ->
-        if (t.steps.any { it.state == StepState.FAILED }) return@mutateActive t
-        val i = t.runningIndex.takeIf { it >= 0 } ?: t.steps.indexOfFirst { it.state == StepState.PENDING }
-        if (i < 0) t else t.copy(steps = t.steps.mapIndexed { k, s ->
-            when {
-                k == i -> s.copy(state = StepState.FAILED, reason = reason?.takeIf { r -> r.isNotBlank() })
-                k > i && s.state == StepState.PENDING -> s.copy(state = StepState.SKIPPED)
-                else -> s
-            }
-        })
-    }
-
     fun detail(text: String?) = mutateActive { it.copy(detail = text) }
 
     /** Make an already-running task visible (e.g. it turned out to need a confirmation). */
     fun showCard() = mutateActive { it.copy(showCard = true) }
 
-    /**
-     * ScreenAgent planned [labels]. If the task is just this one screen goal (or no task is running),
-     * the plan becomes the step list; inside a longer chain it is shown on the detail line.
-     */
-    fun plan(goal: String, labels: List<String>) {
-        val t = current
-        if (t == null || t.phase.terminal || t.phase == Phase.LISTENING) {
-            begin(goal, labels, showCard = true)
-            subPlan = null
-            return
-        }
-        if (t.steps.size <= 1) {
-            subPlan = null
-            mutateActive { it.copy(steps = labels.map { l -> TaskStep(l) }, showCard = true) }
-        } else {
-            subPlan = labels
-        }
+    /** Sets one step's state without touching the others (a screen goal's step handed to the model). */
+    fun step(i: Int, state: StepState, reason: String? = null) = mutateActive { t ->
+        if (i !in t.steps.indices) t else t.copy(steps = t.steps.mapIndexed { k, s ->
+            if (k == i) s.copy(state = state, reason = reason?.takeIf { it.isNotBlank() } ?: s.reason) else s
+        })
     }
 
-    /** Progress of planned step [k] (see [plan]). */
-    fun planStep(k: Int, state: StepState, reason: String? = null) {
-        val sub = subPlan
-        if (sub == null) {
-            if (state == StepState.FAILED) stepFailed(k, reason) else setStep(k, state)
-        } else {
-            val label = sub.getOrNull(k) ?: return
-            detail(when (state) {
-                StepState.FAILED -> "On screen: $label didn't work"
-                else -> "On screen: $label (${k + 1}/${sub.size})"
-            })
+    /** Paused until the user does something (e.g. unlocks): "your turn", no buttons. */
+    fun awaitingUser(reason: String) = mutateActive { it.copy(phase = Phase.YOUR_TURN, detail = reason, showCard = true) }
+
+    /** The user did it: back to work. */
+    fun resumed() = mutateActive { if (it.phase == Phase.YOUR_TURN && it.confirmation == null) it.copy(phase = Phase.WORKING, detail = null) else it }
+
+    /**
+     * Skynet stops and hands control to the user with [reason] (FR-08): the running and pending
+     * steps are skipped; the card says "Your turn".
+     */
+    fun handoff(reason: String) {
+        synchronized(lock) { canceller = null }
+        update { s ->
+            val t = s.task ?: return@update s
+            if (t.phase.terminal || t.phase == Phase.LISTENING) return@update s
+            s.copy(task = t.copy(
+                phase = Phase.HANDED_OFF, reply = reason, detail = reason, confirmation = null, showCard = true,
+                steps = t.steps.map { if (it.state == StepState.RUNNING || it.state == StepState.PENDING) it.copy(state = StepState.SKIPPED) else it },
+            ))
         }
     }
 
     /** ScreenAgent's open-ended (model-driven) steps: appended as they happen. Returns the step index. */
     fun addStep(label: String): Int {
         var idx = -1
-        if (subPlan != null) { detail("On screen: $label"); return -1 }
         mutateActive { t ->
             idx = t.steps.size
             t.copy(steps = t.steps + TaskStep(label, StepState.RUNNING))
@@ -211,7 +199,7 @@ class TaskTracker {
     /** The command finished. A cancelled task stays cancelled. */
     fun finish(reply: String?, ok: Boolean) {
         synchronized(lock) { canceller = null }
-        _state.update { s ->
+        update { s ->
             val t = s.task ?: return@update s
             if (t.phase.terminal) return@update s.copy(task = t.copy(reply = t.reply ?: reply))
             val phase = if (ok) Phase.DONE else Phase.FAILED
@@ -241,7 +229,7 @@ class TaskTracker {
         if (taskId != null && taskId != t.id) return false
         if (t.phase.terminal) return false
         val (p, c) = synchronized(lock) { (pending.also { pending = null }) to (canceller.also { canceller = null }) }
-        _state.update { s ->
+        update { s ->
             val cur = s.task ?: return@update s
             if (cur.id != t.id || cur.phase.terminal) return@update s
             s.copy(task = cur.copy(
@@ -260,7 +248,7 @@ class TaskTracker {
     fun clear() {
         val p = synchronized(lock) { pending.also { pending = null; canceller = null } }
         p?.second?.complete(false)
-        _state.value = AgentState()
+        update { AgentState() }
     }
 
     // ── confirmation ("your turn") ──
@@ -280,7 +268,7 @@ class TaskTracker {
         synchronized(lock) { pending?.second?.complete(false); pending = cid to d }
         val had = current
         if (had == null || had.phase.terminal || had.phase == Phase.LISTENING) begin(question, emptyList(), showCard = true)
-        _state.update { s ->
+        update { s ->
             val t = s.task ?: return@update s
             s.copy(task = t.copy(phase = Phase.YOUR_TURN, showCard = true,
                 confirmation = Confirmation(cid, question, confirmLabel, cancelLabel)))
@@ -302,7 +290,7 @@ class TaskTracker {
         } finally {
             synchronized(lock) { if (pending?.first == cid) pending = null }
         }
-        _state.update { s ->
+        update { s ->
             val t = s.task ?: return@update s
             if (t.confirmation?.id != cid) return@update s
             if (t.phase != Phase.YOUR_TURN) return@update s.copy(task = t.copy(confirmation = null))
@@ -325,12 +313,12 @@ class TaskTracker {
     }
 
     /** Changes the task only while it is still running (terminal tasks are frozen). */
-    private fun mutateActive(f: (TaskState) -> TaskState) = _state.update { s ->
+    private fun mutateActive(f: (TaskState) -> TaskState) = update { s ->
         val t = s.task ?: return@update s
         if (t.phase.terminal || t.phase == Phase.LISTENING) s else s.copy(task = f(t))
     }
 
-    private fun mutate(only: Phase, f: (TaskState) -> TaskState) = _state.update { s ->
+    private fun mutate(only: Phase, f: (TaskState) -> TaskState) = update { s ->
         val t = s.task ?: return@update s
         if (t.phase != only) s else s.copy(task = f(t))
     }

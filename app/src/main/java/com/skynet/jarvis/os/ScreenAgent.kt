@@ -4,8 +4,6 @@
  */
 package com.skynet.jarvis.os
 
-import com.skynet.jarvis.agent.StepState
-import com.skynet.jarvis.agent.TaskLabels
 import com.skynet.jarvis.agent.TaskTracker
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
@@ -17,9 +15,11 @@ import kotlinx.coroutines.delay
 
 /**
  * Multi-step goals inside any app ("in YouTube search lofi and play the first video").
- * 1. Deterministic: the goal grammar turns most goals into steps that run in milliseconds each.
+ * 1. Deterministic: exec.Planner turns goals the grammar understands into ordinary steps, which the
+ *    exec.Coordinator runs one by one through [exec] (verified, stoppable, on the task card).
  * 2. Fallback: observe (compact snapshot) → the on-device LLM picks ONE next operation → execute,
- *    at most [MAX_LLM_STEPS] times. Every op passes [AgentGuard] first: risky buttons (Send/Pay/Buy/…)
+ *    at most [MAX_LLM_STEPS] times ([run] for goals the grammar doesn't know, [finish] when the
+ *    grammar's steps fell short). Every op passes [AgentGuard] first: risky buttons (Send/Pay/Buy/…)
  *    are refused unless the goal asked, and so is anything only on-screen text (FR-19) asked for.
  */
 class ScreenAgent(
@@ -28,55 +28,26 @@ class ScreenAgent(
     private val tracker: TaskTracker = TaskTracker.shared,
 ) {
 
-    suspend fun run(goal: String): Outcome {
-        DebugLog.log("SCREEN", "goal: $goal")
+    /** A goal the grammar doesn't understand: the on-device model drives it from the live screen. */
+    suspend fun run(goal: String): Outcome = finish(goal, emptyList())
+
+    /** The model finishes [goal]; [done] = steps already completed (for its prompt). */
+    suspend fun finish(goal: String, done: List<String>): Outcome {
+        DebugLog.log("SCREEN", "goal: $goal${if (done.isEmpty()) "" else " (after ${done.joinToString(", ")})"}")
         Audit.record(Category.ACCESSIBILITY, "Started a screen task", goal.take(80), dedupeMs = 0)
-        val done = ArrayList<String>()
-        val steps = Grammar.parseGoal(goal)
-        var last: Outcome? = null
-        if (steps != null) {
-            DebugLog.log("SCREEN", "plan: ${steps.joinToString(" → ") { it.brief() }}")
-            tracker.plan(goal, steps.map(TaskLabels::cmd))
-            for ((k, s) in steps.withIndex()) {
-                tracker.planStep(k, StepState.RUNNING)
-                val o = runCatching { exec(s, goal, insideApp = k > 0) }.getOrElse { e ->
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    if (e is Screen.Unavailable) {
-                        tracker.planStep(k, StepState.FAILED, "Accessibility is off")
-                        return Outcome.fail(e.message.orEmpty(), "Accessibility में Skynet चालू करें।")
-                    }
-                    Outcome.fail("Step failed: ${e.message}", "यह कदम नहीं हो पाया।")
-                }
-                DebugLog.log("SCREEN", "step ${k + 1}/${steps.size} ${s.brief()} → ${if (o.ok) "ok" else "failed: ${o.en}"}")
-                if (!o.ok) {
-                    tracker.planStep(k, StepState.FAILED, o.en)
-                    if (o.refused) return o // safety refusal: never let the LLM retry it
-                    last = o
-                    break
-                }
-                tracker.planStep(k, StepState.DONE)
-                done += s.brief()
-                last = o
-                if (k < steps.size - 1) delay(SETTLE_MS)
-            }
-            if (done.size == steps.size) return last ?: Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
-        }
         if (!llm.available || !Screen.available) {
-            return last ?: Outcome.fail("I don't know how to do that yet.", "यह अभी मुझे नहीं आता।")
+            return Outcome.fail("I don't know how to do that yet.", "यह अभी मुझे नहीं आता।")
         }
-        return llmLoop(goal, done)
+        return llmLoop(goal, done.toMutableList())
     }
 
-    private suspend fun exec(s: Cmd, goal: String, insideApp: Boolean): Outcome = when (s) {
+    /** One grammar step of a screen goal (the Coordinator verifies its effect). */
+    suspend fun exec(s: Cmd, goal: String, insideApp: Boolean): Outcome = when (s) {
         is Cmd.Open -> {
             // Inside an app, "open Subscriptions" usually means a tab; otherwise an app.
             val tab = if (insideApp && Screen.available) Screen.tap(s.app, goal, timeoutMs = 1_200) else null
             if (tab is Screen.TapResult.Tapped) Outcome.ok(Replies.p.opened("en", tab.label), Replies.p.opened("hi", tab.label))
-            else {
-                val o = control.open(s.app)
-                (control.apps.resolve(s.app) as? Resolved.App)?.let { Screen.waitForApp(it.entry.pkg, 4_000) }
-                o
-            }
+            else control.open(s.app)
         }
         is Cmd.Search -> if (s.app != null) control.open(s.app, s.query) else control.searchHere(s.query)
         is Cmd.Play -> control.play(s.query, s.app)
@@ -144,12 +115,6 @@ class ScreenAgent(
     private fun summary(op: AgentOp) = when (op) {
         is AgentOp.Type -> "type ${Screen.preview(op.text)}${if (op.submit) " + enter" else ""}"
         else -> op.toString().take(80)
-    }
-
-    /** Step description for logs and the LLM; typed text only as a short preview. */
-    private fun Cmd.brief(): String = when (this) {
-        is Cmd.Type -> "type ${Screen.preview(text)}${if (submit) " + enter" else ""}"
-        else -> toString()
     }
 
     companion object {

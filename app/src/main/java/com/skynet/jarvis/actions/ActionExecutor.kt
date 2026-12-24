@@ -25,6 +25,11 @@ import com.skynet.jarvis.core.PendingActions
 import com.skynet.jarvis.core.Prefs
 import com.skynet.jarvis.core.Replies
 import com.skynet.jarvis.events.Places
+import com.skynet.jarvis.exec.Executor
+import com.skynet.jarvis.exec.Failure
+import com.skynet.jarvis.exec.Handoff
+import com.skynet.jarvis.exec.Step
+import com.skynet.jarvis.exec.StepOutcome
 import com.skynet.jarvis.events.ReplyCache
 import com.skynet.jarvis.finance.BudgetWatcher
 import com.skynet.jarvis.finance.Ledger
@@ -61,7 +66,7 @@ class ActionExecutor(
     private val ledger: Ledger,
     private val budget: BudgetWatcher,
     private val ruleStore: RuleStore,
-) {
+) : Executor {
     private val audio = ctx.getSystemService(AudioManager::class.java)
 
     /** Universal app control (any installed app, any screen). The app index warms up in the background now. */
@@ -70,69 +75,45 @@ class ActionExecutor(
 
     fun speak(text: String) = speaker.say(text)
 
-    /** Runs actions in order. Returns combined spoken feedback (or null). One failure doesn't stop the rest. */
-    suspend fun runAll(actions: List<Action>, ac: ActionContext): String? {
-        val out = mutableListOf<String>()
-        for (a in actions) {
-            runCatching { run(a, ac) }
-                .onSuccess {
-                    DebugLog.log("ACTION", "✓ ${Describe.action(a)}${it?.let { r -> " → $r" } ?: ""}")
-                    it?.let(out::add)
-                }
-                .onFailure {
-                    if (it is StepFailed) { // expected (e.g. unknown contact): say it plainly, as before
-                        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${it.message}")
-                        out += Lang.t(ac.lang, it.en, it.hi)
-                        return@onFailure
-                    }
-                    Log.e("Skynet", "action failed: $a", it)
-                    DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${it.message}")
-                    val msg = "Couldn't ${Describe.action(a)}: ${it.message}"
-                    Notifications.info(ctx, msg)
-                    out += Lang.t(ac.lang, msg, "यह नहीं हो पाया: ${Describe.action(a)}")
-                }
-        }
-        return out.joinToString(" ").ifBlank { null }
-    }
-
-    /** Result of one step of a chained command. */
-    data class StepResult(val ok: Boolean, val spoken: String?)
+    /** The on-device model can finish screen goals the grammar couldn't. */
+    override val canFinishWithModel: Boolean get() = llm.available && Screen.available
 
     /**
-     * Runs ONE action and reports whether it worked (chained commands stop at the first failure).
-     * With [settle], waits for the action to take effect before returning — e.g. after opening an app,
-     * until it is in the foreground (time-boxed), so the next step ("search lofi") acts inside it.
+     * Runs ONE step and reports whether it worked. Waiting for the effect is the Coordinator's job
+     * (exec.Verifier observes the phone instead of sleeping here).
      */
-    suspend fun runStep(a: Action, ac: ActionContext, settle: Boolean): StepResult = try {
-        val o = outcome(a)
-        val r = if (o != null) StepResult(o.ok, say(o, ac)) else StepResult(true, run(a, ac))
-        DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${Describe.action(a)}${r.spoken?.let { " → $it" } ?: ""}")
-        if (r.ok && settle) settleAfter(a)
+    override suspend fun run(step: Step, ctx: ActionContext): StepOutcome = try {
+        val r = when (step) {
+            is Step.Do -> outcome(step.action)?.let { o -> outcomeOf(o, ctx) } ?: StepOutcome.ok(run(step.action, ctx))
+            is Step.Screen -> outcomeOf(screenAgent.exec(step.cmd, step.goal, step.insideApp), ctx)
+            is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done), ctx)
+        }
+        DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${describe(step)}${r.spoken?.let { " → $it" } ?: ""}")
         r
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
+    } catch (e: Screen.Unavailable) {
+        StepOutcome(false, Lang.t(ctx.lang, Handoff.Permission(Handoff.ACCESSIBILITY).en, Handoff.Permission(Handoff.ACCESSIBILITY).hi),
+            Failure.PERMANENT, Handoff.Permission(Handoff.ACCESSIBILITY))
     } catch (e: StepFailed) {
-        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${e.message}")
-        StepResult(false, Lang.t(ac.lang, e.en, e.hi))
+        DebugLog.log("ACTION", "✗ ${describe(step)}: ${e.message}")
+        StepOutcome(false, Lang.t(ctx.lang, e.en, e.hi), Failure.PERMANENT)
     } catch (e: Throwable) {
-        Log.e("Skynet", "step failed: $a", e)
-        DebugLog.log("ACTION", "✗ ${Describe.action(a)}: ${e.message}")
-        StepResult(false, Lang.t(ac.lang, "Couldn't ${Describe.action(a)}: ${e.message}", "यह नहीं हो पाया: ${Describe.action(a)}"))
+        Log.e("Skynet", "step failed: $step", e)
+        DebugLog.log("ACTION", "✗ ${describe(step)}: ${e.message}")
+        val what = describe(step)
+        StepOutcome(false, Lang.t(ctx.lang, "Couldn't $what: ${e.message}", "यह नहीं हो पाया: $what"), Failure.RECOVERABLE)
     }
 
-    private suspend fun settleAfter(a: Action) {
-        when (a) {
-            is Action.OpenApp -> if (a.query == null && Screen.available) {
-                val pkg = (apps.apps.resolve(a.name) as? com.skynet.jarvis.os.Resolved.App)?.entry?.pkg ?: return
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                val fg = Screen.waitForApp(pkg, 4_000) != null
-                DebugLog.log("ACTION", "${if (fg) "in front" else "not in front (timed out)"}: $pkg after ${android.os.SystemClock.elapsedRealtime() - t0} ms")
-            }
-            is Action.Tap, is Action.SystemCmd, is Action.Scroll, is Action.TypeText, is Action.ScreenAct ->
-                kotlinx.coroutines.delay(ScreenAgent.SETTLE_MS)
-            else -> Unit
-        }
+    private fun describe(step: Step): String = when (step) {
+        is Step.Do -> Describe.action(step.action)
+        is Step.Screen -> com.skynet.jarvis.agent.TaskLabels.cmd(step.cmd)
+        is Step.ModelGoal -> "finish \"${step.goal}\" on screen"
     }
+
+    /** A refused risky button is never retried; other app/device failures may be (screen still loading). */
+    private fun outcomeOf(o: Outcome, ctx: ActionContext): StepOutcome =
+        StepOutcome(o.ok, say(o, ctx), if (o.refused) Failure.REFUSED else Failure.RECOVERABLE)
 
     /** App/device actions report success/failure as an [Outcome]; null for the rest. */
     private suspend fun outcome(a: Action): Outcome? = when (a) {
@@ -145,6 +126,7 @@ class ActionExecutor(
         is Action.ScreenAct -> screenAgent.run(a.goal)
         else -> null
     }
+
 
     private suspend fun run(a: Action, ac: ActionContext): String? = when (a) {
         is Action.Reply -> reply(a, ac)
@@ -163,13 +145,8 @@ class ActionExecutor(
             }
             null
         }
-        is Action.OpenApp -> say(apps.open(a.name, a.query), ac)
-        is Action.Tap -> say(apps.tap(a.target), ac)
-        is Action.TypeText -> say(apps.type(a.text, a.submit), ac)
-        is Action.Scroll -> say(apps.scroll(a.direction), ac)
-        is Action.Media -> say(apps.media(a.command), ac)
-        is Action.SystemCmd -> say(apps.system(a.command), ac)
-        is Action.ScreenAct -> say(screenAgent.run(a.goal), ac)
+        is Action.OpenApp, is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.Media, is Action.SystemCmd,
+        is Action.ScreenAct -> say(outcome(a)!!, ac)
         is Action.GestureMode -> gestureMode(a.on, ac)
         is Action.Remember -> {
             val c = memory.saveAlias(a.alias, a.contact)
