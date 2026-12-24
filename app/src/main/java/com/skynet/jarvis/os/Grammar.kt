@@ -68,12 +68,16 @@ object Grammar {
         if (volMax.matches(t)) return "volume_pct_100"
         val m = volNum.matchEntire(t) ?: return null
         val raw = m.groupValues[1].lowercase()
-        val n = raw.toIntOrNull() ?: numWords[raw] ?: return null
-        return when {
-            m.groupValues[2].isNotEmpty() || n > 15 -> "volume_pct_${n.coerceIn(0, 100)}"
-            else -> "volume_level_$n"
-        }
+        val n = number(raw) ?: return null
+        return volumeCommand(n, percent = m.groupValues[2].isNotEmpty())
     }
+
+    /** "8" / "eight" → 8, else null. */
+    fun number(word: String): Int? = word.trim().lowercase().let { it.toIntOrNull() ?: numWords[it] }
+
+    /** Absolute volume [n]: a percentage when asked (or > 15), else a step on the phone's own scale. */
+    fun volumeCommand(n: Int, percent: Boolean): String =
+        if (percent || n > 15) "volume_pct_${n.coerceIn(0, 100)}" else "volume_level_$n"
 
     private val torch = rx("\\b(torch|flash\\s*light)\\b|टॉर्च|फ्लैश ?लाइट|टार्च")
     private val torchOn = rx("\\b(on|chalu|chaalu|jalao|jala do|start|enable)\\b|ऑन|चालू|जलाओ|जला दो")

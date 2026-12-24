@@ -330,7 +330,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
                 st.status(JarvisService.running, "Listening service ${if (JarvisService.running) "running" else "stopped"}")
                 val wake = g.models.state.value[com.skynet.jarvis.models.ModelKind.WAKE]
                 st.status(wake is com.skynet.jarvis.models.ModelState.Installed, "Wake-word model ${if (wake is com.skynet.jarvis.models.ModelState.Installed) "installed" else "missing"}")
-                st.status(g.llm.available, "Brain (LLM) ${if (g.llm.available) "installed" else "missing — simple commands only"}")
+                st.status(g.llm.available, "Brain (LLM) ${if (g.llm.available) "installed" else "missing — simple commands only"} · ${g.llm.status.label()}")
                 st.status(true, "Speech language: ${g.prefs.speechLang}", 14)
                 delay(1000)
             }

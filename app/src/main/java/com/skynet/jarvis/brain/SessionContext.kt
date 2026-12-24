@@ -5,6 +5,7 @@
 package com.skynet.jarvis.brain
 
 import com.skynet.jarvis.os.Cmd
+import com.skynet.jarvis.os.Fuzzy
 import com.skynet.jarvis.os.Grammar
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Rule
@@ -15,10 +16,12 @@ import com.skynet.jarvis.rules.Rule
  *  - "call papa"    → "message him hi" / "usko call karo"   → Papa (last contact)
  *  - "volume up"    → "aur" / "again" / "ek aur"           repeats the last repeatable action
  *  - "scroll down"  → "next"                               scrolls again
+ *  - "open YouTube" → "no, I meant Spotify" / "nahi yaar Spotify" / "नहीं, Spotify"   corrects the last command (FR-10)
  *
  * Deterministic and tiny: it rewrites already-parsed actions, never guesses. One instance per voice
  * session (a fresh one per typed command, which still resolves context *inside* a chained command).
- * [resolve] is pure; [observe] is called only after a step actually ran.
+ * [resolve] rewrites the rule and remembers it as the last command (what a correction fixes);
+ * [observe] is called only after a step actually ran.
  */
 class SessionContext {
     var lastApp: String? = null
@@ -28,6 +31,9 @@ class SessionContext {
     var lastQuery: String? = null
         private set
     var lastAction: Action? = null
+        private set
+    /** The last command understood in this conversation (ran, failed or was cancelled) — what "no, I meant…" fixes. */
+    var lastCommand: Rule? = null
         private set
 
     val isEmpty get() = lastApp == null && lastContact == null && lastQuery == null && lastAction == null
@@ -58,6 +64,8 @@ class SessionContext {
      * action, or null when the phrase isn't a repeat or there is nothing sensible to repeat.
      */
     fun repeat(utterance: String): Rule? {
+        // A correction re-runs the last command too, fixed (the router asks here for both).
+        correct(utterance)?.let { return it }
         val t = norm(utterance)
         val last = lastAction ?: return null
         val isNext = t in nextWords
@@ -95,7 +103,105 @@ class SessionContext {
             ) out.removeAt(out.size - 1)
             out += a
         }
-        return if (out == rule.actions) rule else rule.copy(actions = out)
+        return (if (out == rule.actions) rule else rule.copy(actions = out)).also { lastCommand = it }
+    }
+
+    /**
+     * FR-10: "no, I meant X" / "not X, Y" / "actually X" / "nahi yaar X" / "matlab X" / "नहीं, X" / "मेरा मतलब X"
+     * → the last command with its most relevant slot (app, search query, contact, number, message text)
+     * replaced, or a whole new command when X is one. Null when it isn't a correction or there's nothing
+     * to correct. Outbound results (contact / message) are only returned: the router still confirms them.
+     */
+    fun correct(utterance: String): Rule? {
+        val last = lastCommand ?: return null
+        val c = FastParser.correction(utterance) ?: return null
+        FastParser.parse(c.right)?.let { return it }
+        val target = pick(last.actions, c) ?: return null
+        val actions = last.actions.toMutableList()
+        actions[target.index] = replace(actions[target.index], target, c.right.let { stripCue(it, target.slot) }) ?: return null
+        return last.copy(actions = actions)
+    }
+
+    private enum class Slot { APP, QUERY, CONTACT, TEXT, NUMBER }
+    private class SlotRef(val index: Int, val slot: Slot, val value: String)
+
+    private fun slots(i: Int, a: Action): List<SlotRef> {
+        fun ref(s: Slot, v: String?) = v?.takeIf { it.isNotBlank() || s == Slot.NUMBER }?.let { SlotRef(i, s, it) }
+        return when (a) {
+            is Action.OpenApp -> listOfNotNull(ref(Slot.APP, a.name), ref(Slot.QUERY, a.query))
+            is Action.ScreenAct -> when (val c = Grammar.parseGoal(a.goal)?.singleOrNull()) {
+                is Cmd.Search -> listOfNotNull(ref(Slot.APP, c.app), ref(Slot.QUERY, c.query))
+                is Cmd.Play -> listOfNotNull(ref(Slot.APP, c.app), ref(Slot.QUERY, c.query))
+                else -> emptyList()
+            }
+            is Action.Call -> listOfNotNull(ref(Slot.CONTACT, a.contact))
+            is Action.SendMessage -> listOfNotNull(ref(Slot.CONTACT, a.to.singleOrNull()), ref(Slot.TEXT, a.text))
+            is Action.Pay -> listOfNotNull(ref(Slot.CONTACT, a.payee), ref(Slot.NUMBER, a.amount?.let(::num)))
+            is Action.SystemCmd -> listOfNotNull(ref(Slot.NUMBER, volumeLevel.matchEntire(a.command)?.groupValues?.get(2)))
+            is Action.Volume -> listOfNotNull(ref(Slot.NUMBER, ""))
+            is Action.Tap -> listOfNotNull(ref(Slot.QUERY, a.target))
+            is Action.TypeText -> listOfNotNull(ref(Slot.TEXT, a.text))
+            else -> emptyList()
+        }
+    }
+
+    /** The slot the correction is about: the one naming [Correction.wrong], else by the shape of the new value. */
+    private fun pick(actions: List<Action>, c: FastParser.Correction): SlotRef? {
+        val all = actions.withIndex().flatMap { (i, a) -> slots(i, a) }
+        val number = Grammar.number(c.right) ?: c.right.toDoubleOrNull()?.toInt()
+        c.wrong?.let { w ->
+            val wn = Grammar.number(w)
+            return all.filter { it.slot != Slot.NUMBER || wn != null }
+                .map { it to if (it.slot == Slot.NUMBER) (if (Grammar.number(it.value) == wn) 100 else 0) else Fuzzy.score(w, it.value) }
+                .filter { it.second >= 55 }
+                .maxByOrNull { it.second }?.first
+        }
+        if (number != null) return all.lastOrNull { it.slot == Slot.NUMBER }
+        val words = c.right.trim().split(Regex("\\s+")).size
+        val wanted: Slot? = when {
+            FastParser.textCue.containsMatchIn(c.right) -> Slot.TEXT
+            appCue.containsMatchIn(c.right) -> Slot.APP
+            else -> null
+        }
+        wanted?.let { w -> return all.lastOrNull { it.slot == w } }
+        // No hint: the most likely mishearing of the last step that has a slot.
+        for (i in actions.indices.reversed()) {
+            val mine = all.filter { it.index == i && it.slot != Slot.NUMBER }
+            if (mine.isEmpty()) continue
+            val prefer = when (actions[i]) {
+                is Action.SendMessage -> if (words <= 2) Slot.CONTACT else Slot.TEXT
+                else -> listOf(Slot.QUERY, Slot.CONTACT, Slot.TEXT, Slot.APP).first { s -> mine.any { it.slot == s } }
+            }
+            return mine.firstOrNull { it.slot == prefer }
+        }
+        return null
+    }
+
+    private fun replace(a: Action, at: SlotRef, value: String): Action? {
+        if (value.isBlank()) return null
+        return when (a) {
+            is Action.OpenApp -> if (at.slot == Slot.APP) a.copy(name = value) else a.copy(query = value)
+            is Action.ScreenAct -> Action.ScreenAct(a.goal.replace(at.value, value, ignoreCase = true))
+            is Action.Call -> a.copy(contact = value)
+            is Action.SendMessage -> if (at.slot == Slot.CONTACT) a.copy(to = listOf(value)) else a.copy(text = value)
+            is Action.Pay -> if (at.slot == Slot.NUMBER) value.toAmount()?.let { a.copy(amount = it) } else a.copy(payee = value)
+            is Action.SystemCmd -> Grammar.number(value)?.let { n ->
+                Action.SystemCmd(Grammar.volumeCommand(n, percent = a.command.startsWith("volume_pct_")))
+            }
+            is Action.Volume -> Grammar.number(value)?.let { Action.SystemCmd(Grammar.volumeCommand(it, percent = false)) }
+            is Action.Tap -> a.copy(target = value)
+            is Action.TypeText -> a.copy(text = value)
+            else -> null
+        }
+    }
+
+    private fun String.toAmount(): Double? = Grammar.number(this)?.toDouble() ?: toDoubleOrNull()
+
+    /** "say hello" → "hello" (text), "on spotify" / "spotify pe" → "spotify" (app). */
+    private fun stripCue(v: String, slot: Slot): String = when (slot) {
+        Slot.TEXT -> FastParser.textCue.replace(v.trim(), " ").trim()
+        Slot.APP -> appCue.replace(v.trim(), " ").trim()
+        else -> v.trim()
     }
 
     private fun rewrite(a: Action, app: String?, contact: String?): Action = when (a) {
@@ -129,6 +235,10 @@ class SessionContext {
         "SessionContext(app=$lastApp, contact=$lastContact, query=$lastQuery, last=${lastAction?.let { it::class.simpleName }})"
 
     companion object {
+        private val volumeLevel = Regex("volume_(level|pct)_(\\d+)")
+        private fun num(d: Double) = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+        private val appCue = Regex("^(?:on|in)\\s+|\\s+(?:pe|par|mein|me|में|पर|पे)$", RegexOption.IGNORE_CASE)
+
         private fun norm(s: String) = s.lowercase().trim().trimEnd('.', '!', '?', '।').replace(Regex("\\s+"), " ")
 
         private val pronouns = setOf(

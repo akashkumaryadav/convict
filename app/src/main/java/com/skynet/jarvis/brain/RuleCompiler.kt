@@ -19,6 +19,8 @@ class RuleCompiler(
     private val places: Places,
 ) {
     val available get() = llm.available
+    /** FR-12: the model's state, for the router's "why the AI couldn't help" reply. */
+    val status: ModelStatus get() = llm.status
 
     /** Raw model output, parsed rule, and LLM timings. */
     data class Compiled(val raw: String?, val rule: Rule?, val stats: LlmBrain.JsonResult?)
@@ -31,6 +33,8 @@ class RuleCompiler(
 
     /** @param context conversation context line ([SessionContext.promptHint]) for follow-up turns. */
     suspend fun compileDetailed(utterance: String, context: String? = null): Compiled {
+        // FR-12: a load already in progress gets a few seconds; after that the reply says "still loading".
+        if (!llm.status.awaitSettled(ModelStatus.LOAD_WAIT_MS)) return Compiled(null, null, null)
         val dynamic = Prompts.compileDynamic(utterance, memory.summary(), places.names().ifEmpty { "(none)" }, context = context)
         var res = llm.generateJson(dynamic) ?: return Compiled(null, null, null)
         var rule = res.raw?.let { parse(it) }?.let { fixTrigger(utterance, it) }
@@ -41,6 +45,7 @@ class RuleCompiler(
             rule = res.raw?.let { parse(it) }?.let { fixTrigger(utterance, it) }
         }
         Log.d("Skynet", "LLM rule: ${res.raw}")
+        llm.status.compiled(timedOut = res.timedOut, planned = rule != null, raw = res.raw)
         return Compiled(res.raw, rule, res)
     }
 

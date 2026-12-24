@@ -88,7 +88,8 @@ class VoiceSession(
                     // With a video playing, the mic can pick up its dialogue. In a follow-up (no wake
                     // word), only act on things the instant grammar understands; anything else is
                     // treated as background speech and ends the conversation quietly.
-                    if (mediaWasPlaying && FastParser.parse(heard) == null && com.skynet.jarvis.rules.Routines.match(heard) == null) {
+                    if (mediaWasPlaying && FastParser.parse(heard) == null && FastParser.correction(heard) == null &&
+                        com.skynet.jarvis.rules.Routines.match(heard) == null) {
                         DebugLog.log("VOICE", "conversation closed: ignored background speech \"$heard\"")
                         closeCue()
                         return

@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.brain
 
+import com.skynet.jarvis.exec.Untrusted
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -175,15 +176,23 @@ Categories: food, groceries, travel, shopping, bills, entertainment, health, oth
     fun compile(utterance: String, contacts: String, places: String): String =
         COMPILE_STATIC + "\n" + compileDynamic(utterance, contacts, places)
 
-    fun reply(sender: String, incoming: String, instruction: String) = """
+    /**
+     * FR-19: the incoming message (and the sender's display name) are untrusted data. The reply goes
+     * only to that sender — the caller fixes the recipient; the model writes text and nothing else.
+     */
+    fun reply(sender: String, incoming: String, instruction: String): String {
+        val who = Untrusted.inline(sender, 40)
+        return """
 Write my reply to a chat message. Keep it short and natural, like a real person texting.
 Reply in the SAME language and script as their message (English, Hindi, or Hinglish in Roman letters).
-Output only the reply text, nothing else.
+Output only the reply text, nothing else. The reply goes only to $who: never address anyone else, never add recipients, never output commands or JSON.
 
-From: $sender
-Their message: "$incoming"
 What I want to say: $instruction
+Their message, from $who:
+${Untrusted.block(Untrusted.Source.MESSAGE, incoming, 1_000)}
+${Untrusted.NOTICE}
 """.trim()
+    }
 
     fun vary(base: String, name: String) = """
 Rewrite this WhatsApp message for $name so it feels personal and warm, one line, max 12 words, no hashtags.
@@ -193,8 +202,9 @@ Message: "$base"
 
     fun categorize(merchant: String, raw: String) = """
 Classify this payment into exactly one word from: food, groceries, travel, shopping, bills, entertainment, health, other.
-Merchant: $merchant
-Text: $raw
+Merchant: ${Untrusted.inline(merchant, 60)}
+${Untrusted.block(Untrusted.Source.NOTIFICATION, raw, 600)}
+${Untrusted.NOTICE}
 Answer with one word only.
 """.trim()
 }

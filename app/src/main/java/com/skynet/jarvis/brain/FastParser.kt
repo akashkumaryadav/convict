@@ -230,6 +230,53 @@ object FastParser {
         "pe", "par", "per", "mein", "me", "kholo", "open", "khol", "chalao", "app", "में", "पे", "पर", "खोलो",
     )
 
+    // ───────────────────────────── corrections (FR-10) ─────────────────────────────
+    /** "not X, Y" → wrong = X, right = Y; "no, I meant Y" → wrong = null, right = Y. */
+    data class Correction(val wrong: String?, val right: String)
+
+    private const val NEG_EN = "(?:no|nope|nah)"
+    private const val NEG_HI = "(?:nahi\\s+nahi|nahi|nahin|nai|नहीं\\s+नहीं|नहीं|नही)"
+    private const val PAL = "(?:\\s*,?\\s*(?:yaar|yar|re|bhai|ji|यार|भाई|जी))?"
+    private const val MEANT = "(?:i\\s+(?:meant|mean|said)|(?:mera\\s+)?matlab(?:\\s+(?:tha|hai))?|maine\\s+(?:kaha|bola)(?:\\s+tha)?|" +
+        "(?:मेरा\\s+)?मतलब(?:\\s+(?:था|है))?|मैंने\\s+(?:कहा|बोला)(?:\\s+था)?)"
+    private val negMeant = Regex("^(?:$NEG_EN|$NEG_HI)$PAL\\s*[,!.]?\\s*$MEANT[,:]?\\s+(.+)$", ic)
+    private val meant = Regex("^(?:actually|$MEANT)[,:]?\\s+(.+)$", ic)
+    private val negEnComma = Regex("^$NEG_EN$PAL\\s*,\\s*(.+)$", ic)
+    private val negHi = Regex("^$NEG_HI$PAL(\\s*,)?\\s+(.+)$", ic)
+    private val notXButY = Regex("^not\\s+(.+?)(?:\\s*,\\s*|\\s+but\\s+)(.+)$", ic)
+    private val xNahiY = Regex("^(.+?)\\s+$NEG_HI(\\s*,)?\\s+(.+)$", ic)
+    /** "nahi chal raha", "youtube nahi khul raha": a complaint, not a correction (unless typed with a comma). */
+    private val complaint = Regex("\\b(raha|rahi|rahe|hai|hain|tha|thi|hua|hui|hota|chal\\w*|khul\\w*|mil\\w*|karo|karna|kar|chahiye|chaiye|hoga)\\b|रहा|रही|है|था|हुआ|चाहिए", ic)
+    /** "say X" / "X bolo": the new value is message text (shared with [SessionContext.correct]). */
+    internal val textCue = Regex("^(?:say|tell|write|that|bolo|likho|kaho|ki|बोलो|लिखो|कहो|कि)\\s+|\\s+(?:bolo|bol do|likho|kaho|बोलो|लिखो|कहो)$", ic)
+    private val notACorrection = setOf(
+        "now", "abhi", "abhi nahi", "please", "ok", "okay", "theek hai", "later", "baad mein", "rehne do", "rehne de",
+        "rahne do", "chhodo", "chodo", "mat karo", "kuch nahi", "wait", "ruko", "रहने दो", "छोड़ो", "अभी नहीं",
+    )
+
+    /** A correction of the previous command, or null. Pure phrase shape — whether it fits is [SessionContext.correct]'s call. */
+    fun correction(input: String): Correction? {
+        val t = input.trim().trimEnd('.', '!', '?', '।').replace(Regex("\\s+"), " ")
+        fun ok(right: String, typed: Boolean = true): Boolean {
+            val r = right.trim().lowercase()
+            return r.isNotEmpty() && r !in notACorrection && !SessionContext.isSessionEnd(r) &&
+                (typed || textCue.containsMatchIn(r) || !complaint.containsMatchIn(r))
+        }
+        negMeant.matchEntire(t)?.let { m -> return m.groupValues[1].takeIf(::ok)?.let { Correction(null, it.trim()) } }
+        meant.matchEntire(t)?.let { m -> return m.groupValues[1].takeIf(::ok)?.let { Correction(null, it.trim()) } }
+        negEnComma.matchEntire(t)?.let { m -> return m.groupValues[1].takeIf(::ok)?.let { Correction(null, it.trim()) } }
+        negHi.matchEntire(t)?.let { m ->
+            val right = m.groupValues[2]
+            return if (ok(right, typed = m.groupValues[1].isNotEmpty())) Correction(null, right.trim()) else null
+        }
+        notXButY.matchEntire(t)?.let { m -> if (ok(m.groupValues[2])) return Correction(m.groupValues[1].trim(), m.groupValues[2].trim()) }
+        xNahiY.matchEntire(t)?.let { m ->
+            val right = m.groupValues[3]
+            if (ok(right, typed = m.groupValues[2].isNotEmpty())) return Correction(m.groupValues[1].trim(), right.trim())
+        }
+        return null
+    }
+
     /** Speech recognisers often hear a lone "hi" as "high" / "hai" / "hay". */
     fun fixMishearing(t: String): String = when (t.lowercase()) {
         "high", "hai", "hay", "hii", "hiii", "हाय", "हाई" -> "hi"

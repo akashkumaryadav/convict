@@ -160,6 +160,7 @@ class ModelManager(
     }
 
     fun refresh() {
+        llm.status.installed(llmFile.exists())
         ModelKind.entries.forEach { k ->
             val s = _state.value[k]
             if (s !is ModelState.Downloading && s !is ModelState.Installing) set(k, current(k))
@@ -245,8 +246,10 @@ class ModelManager(
                 }
                 llm.unload()
                 llmFile.delete()
+                llm.status.installed(false) // FR-12: a new model starts from a clean state
                 if (!file.renameTo(llmFile)) { file.copyTo(llmFile, overwrite = true); file.delete() }
                 prefs.llmName = label
+                llm.status.installed(llmFile.exists())
             }
             ModelKind.WAKE -> {
                 val staging = File(dir, "vosk.staging").apply { deleteRecursively(); mkdirs() }

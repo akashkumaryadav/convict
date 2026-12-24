@@ -40,10 +40,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  - Streaming + early stop: [generateJson] cancels decoding as soon as one complete JSON object
  *    has been produced (greedy, topK = 1).
  */
-class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
+class LlmBrain(
+    private val ctx: Context,
+    private val scope: CoroutineScope,
+    /** FR-12: installed / loading / ready / failed, shown to the user. */
+    val status: ModelStatus = ModelStatus.shared,
+) {
 
     val modelFile: File get() = File(ctx.getExternalFilesDir("models"), "llm.task")
-    val available: Boolean get() = modelFile.exists()
+    val available: Boolean get() = modelFile.exists().also(status::installed)
 
     /** "GPU", "CPU", or "not loaded" (shown in Debug / PERF logs). */
     @Volatile var backend: String = "not loaded"
@@ -133,7 +138,10 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
                     .getOrNull() ?: return@withLock null
                 val loadWait = Perf.now() - tCall
                 runCatching { streamJson(e, dynamic, prime, maxChars, timeoutMs, loadWait) }
-                    .onFailure { Log.e("Skynet", "LLM compile failed", it) }
+                    .onFailure {
+                        Log.e("Skynet", "LLM compile failed", it)
+                        status.compiled(timedOut = false, planned = false, raw = "error: ${it.message ?: it.javaClass.simpleName}")
+                    }
                     .getOrNull()
             }
         }
@@ -218,6 +226,7 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
     /** Must hold [mutex]. Loads GPU → CPU, then prepares the cached compile prefix. */
     private fun ensureEngine(why: String): LlmInference {
         engine?.let { return it }
+        status.loading()
         val t0 = Perf.now()
         fun options(b: LlmInference.Backend) = LlmInference.LlmInferenceOptions.builder()
             .setModelPath(modelFile.absolutePath)
@@ -231,8 +240,10 @@ class LlmBrain(private val ctx: Context, private val scope: CoroutineScope) {
                 DebugLog.log("PERF", "LLM GPU failed (${gpuError.message?.take(80)}) → CPU")
                 LlmInference.createFromOptions(ctx, options(LlmInference.Backend.CPU)).also { backend = "CPU" }
             }
+            .onFailure { status.loadFailed(it.message ?: it.javaClass.simpleName) }
             .getOrThrow()
         engine = e
+        status.loaded()
         // The first session fixes the engine's max top-K: create a top-K 40 one first.
         runCatching { LlmInferenceSession.createFromOptions(e, textOptions()).close() }
         if (prefixCache) {

@@ -130,11 +130,9 @@ class CommandRouter(
     private suspend fun handleInner(utterance: String, session: SessionContext?, ask: suspend (String) -> String?): String {
         val a = analyze(utterance, session)
         val lang = a.lang
-        val rule = a.rule ?: return when (a.source) {
-            "LLM not installed" -> Lang.t(lang, "I can only do simple commands until the on-device model is installed.",
-                "ऑन-डिवाइस मॉडल इंस्टॉल होने तक मैं सिर्फ़ आसान कमांड कर सकता हूँ।")
-            else -> Replies.p.notUnderstood(lang)
-        }.also { tracker.finish(it, ok = false) } // the panel/card shows "didn't get that", not "Done"
+        // FR-12: say exactly why the on-device AI couldn't help (missing / loading / timed out / no plan).
+        val rule = a.rule ?: return (compiler.status.reply(lang) ?: Replies.p.notUnderstood(lang))
+            .also { tracker.finish(it, ok = false) } // the panel/card shows "didn't get that", not "Done"
 
         return proceed(rule, utterance, a.description ?: Describe.rule(rule), lang, a.needsConfirmation, session, ask)
     }

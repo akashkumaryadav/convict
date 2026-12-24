@@ -16,6 +16,7 @@ import android.telecom.TelecomManager
 import android.util.Log
 import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.brain.Prompts
+import com.skynet.jarvis.exec.Untrusted
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Lang
 import com.skynet.jarvis.core.Memory
@@ -202,8 +203,9 @@ class ActionExecutor(
         val action = ReplyCache.find(ac.notificationKey, ac.sender)
             ?: error("WhatsApp didn't provide a reply button for this message")
         val text = a.text
-            ?: llm.generate(Prompts.reply(ac.sender.orEmpty(), ac.incomingText.orEmpty(), a.instruction ?: "reply politely"))
-                ?.trim()?.trim('"')?.takeIf { it.isNotBlank() }
+            // FR-19: the incoming message is data. The model only writes text (plain text, or rejected);
+            // the recipient is fixed by the notification's own reply action.
+            ?: Untrusted.replyText(llm.generate(Prompts.reply(ac.sender.orEmpty(), ac.incomingText.orEmpty(), a.instruction ?: "reply politely")))
             ?: a.instruction
             ?: return null
         Audit.record(Category.OUTBOUND, "Replied to a message", "to ${ac.sender}", dedupeMs = 0)
