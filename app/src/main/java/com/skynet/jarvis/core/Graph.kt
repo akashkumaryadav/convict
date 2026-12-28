@@ -56,6 +56,15 @@ class Graph(context: Context) {
     val budget = BudgetWatcher(app, prefs, ledger, speaker)
     val finance = Finance(ledger, budget, llm, events)
 
+    /** FR-39/40: learned skills (Room, one writer thread), matched before the grammar and the LLM. */
+    val skillStore = com.skynet.jarvis.skills.SkillStore(db.skillDao(), CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)))
+    val skills = com.skynet.jarvis.skills.SkillLibrary(
+        skillStore,
+        foreground = { com.skynet.jarvis.actions.JarvisAccessibilityService.instance?.foregroundPackage?.takeIf { it.isNotBlank() } },
+        appLabel = { pkg -> runCatching { com.skynet.jarvis.os.AppIndex.get(app).label(pkg) }.getOrNull()?.takeIf { it.isNotBlank() } },
+        log = { DebugLog.log("SKILL", it) },
+    )
+
     val actions = ActionExecutor(app, prefs, memory, places, speaker, llm, ledger, budget, ruleStore)
     val ruleEngine: RuleEngine = RuleEngine(ruleStore, actions, scheduler, places, ledger, prefs) { coordinator }
     /** The one way Skynet acts: voice, typed, routines, automations, suggestions and gestures. */
@@ -64,6 +73,7 @@ class Graph(context: Context) {
         // FR-21: receipts survive restarts; one writer thread keeps the writes in order.
         receipts = RoomReceiptSink(db.receiptDao(), CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))),
         saver = ruleEngine, scope = scope,
+        planner = com.skynet.jarvis.exec.Planner(skills = skills), skillFeedback = skills,
     ).apply {
         // FR-22: structured JSON lines, redacted unless Debug → "Show private details".
         trace = { e -> DebugLog.log("EXEC", e.toJson(redact = true, names = DebugLog.privateNames), e.toJson(redact = false)) }
@@ -78,9 +88,10 @@ class Graph(context: Context) {
         habitStore = com.skynet.jarvis.suggest.SuggestionEngine.habitStore,
         onPlacesChanged = { places.registerAll() },
         note = { Audit.record(Category.OTHER, it, dedupeMs = 0) },
+        skills = skills,
     )
     val compiler = RuleCompiler(llm, memory, places)
-    val router = CommandRouter(compiler, coordinator)
+    val router = CommandRouter(compiler, coordinator, skills = skills, watchMe = { com.skynet.jarvis.skills.DemoSession.watchMe })
 
     // The only network access in the app: model downloads, every request logged.
     val netLog = NetLogDatabase.get(app).dao()
@@ -94,5 +105,8 @@ class Graph(context: Context) {
         events.subscribe { if (it is Event.PlaceEntered) places.onEntered(it.place) }
         com.skynet.jarvis.rules.Routines.bind(ruleStore, scope)
         com.skynet.jarvis.suggest.SuggestionEngine.bind(this)
+        scope.launch { skillStore.load() }
+        com.skynet.jarvis.os.ScreenAgent.onGoalCompleted = { goal, pkg, steps -> skills.onGoalCompleted(goal, pkg, steps) }
+        com.skynet.jarvis.skills.DemoSession.bind(skills, app)
     }
 }

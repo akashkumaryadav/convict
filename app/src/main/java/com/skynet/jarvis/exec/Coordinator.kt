@@ -14,6 +14,8 @@ import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.Trigger
+import com.skynet.jarvis.skills.SkillFeedback
+import com.skynet.jarvis.skills.SkillOp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -99,6 +101,8 @@ class Coordinator(
     private val planner: Planner = Planner(),
     private val retry: RetryPolicy = RetryPolicy(),
     private val wallClock: () -> Long = System::currentTimeMillis,
+    /** FR-39: how each skill replay went (success, or the step that didn't match and why). */
+    private val skillFeedback: SkillFeedback = SkillFeedback.NONE,
 ) {
     private val preflight = Preflight(probe)
     private val verifier = Verifier(probe, clock)
@@ -272,6 +276,7 @@ class Coordinator(
                 val a = attempt(i, s)
                 if (!a.ok) {
                     a.handoff?.let { return handedOff(it, i) }
+                    (s.step as? Step.Skill)?.let { k -> runCatching { skillFeedback.failed(k.skillId, k.goal, k.index, a.spoken) } }
                     when (val r = finishWithModel(i, s, a)) {
                         null -> return failAt(i, s, a)
                         is Rescue.Failed -> return failAt(i, s, r.attempt)
@@ -282,6 +287,7 @@ class Coordinator(
                 tracker.stepDone(i)
                 a.spoken?.let { spoken[s.actionIndex] = it }
                 stepReceipts[i] = a.receipt(s)
+                if (s.step is Step.Skill && steps.getOrNull(i + 1)?.actionIndex != s.actionIndex) runCatching { skillFeedback.succeeded(s.step.skillId) }
                 inApp = s.opensApp ?: inApp.takeUnless { leavesApp(s) }
                 if (steps.getOrNull(i + 1)?.actionIndex != s.actionIndex) actionDone(s.actionIndex)
                 i++
@@ -352,19 +358,19 @@ class Coordinator(
         }
 
         /**
-         * A grammar step of a screen goal failed: the on-device model may finish the goal from the live
+         * A grammar (or skill, FR-39) step of a screen goal failed: the on-device model may finish the goal from the live
          * screen. Null = not applicable (stop here). Safety refusals never go to it.
          */
         private suspend fun finishWithModel(i: Int, s: PlannedStep, a: Attempt): Rescue? {
-            val st = s.step as? Step.Screen ?: return null
+            val goal = (s.step as? Step.Screen)?.goal ?: (s.step as? Step.Skill)?.goal ?: return null
             if (a.failure == Failure.REFUSED || !executor.canFinishWithModel) return null
             val k = s.actionIndex
             val mine = steps.indices.filter { steps[it].actionIndex == k }
             val done = mine.filter { it < i }.map { steps[it].describe }
             tracker.step(i, StepState.FAILED, a.spoken)
             mine.filter { it > i }.forEach { tracker.step(it, StepState.SKIPPED) }
-            trace(TraceEvent(req.id, req.source, "model_finishes", i, s.label, s.risk, outcome = "grammar step failed (${a.spoken}); the model finishes \"${st.goal}\""))
-            val m = safeRun(Step.ModelGoal(st.goal, done))
+            trace(TraceEvent(req.id, req.source, "model_finishes", i, s.label, s.risk, outcome = "${if (s.step is Step.Skill) "skill" else "grammar"} step failed (${a.spoken}); the model finishes \"$goal\""))
+            val m = safeRun(Step.ModelGoal(goal, done))
             stepReceipts[i] = a.receipt(s).copy(status = if (m.ok) StepStatus.SKIPPED else StepStatus.FAILED,
                 observed = (a.observed ?: a.spoken ?: "failed") + if (m.ok) "; the model finished it" else "")
             if (!m.ok) return Rescue.Failed(Attempt(false, m.spoken ?: a.spoken, m.failure))
@@ -383,6 +389,7 @@ class Coordinator(
         private fun leavesApp(s: PlannedStep): Boolean = when (val st = s.step) {
             is Step.Do -> st.action is Action.SystemCmd || st.action is Action.ScreenAct
             is Step.Screen -> st.cmd is com.skynet.jarvis.os.Cmd.System
+            is Step.Skill -> st.step.op == SkillOp.Back
             is Step.ModelGoal -> true
         }
 

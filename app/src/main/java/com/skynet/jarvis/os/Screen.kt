@@ -60,6 +60,7 @@ object Screen {
                     clickable = clickable, editable = n.isEditable, scrollable = n.isScrollable,
                     focused = n.isFocused, selected = n.isSelected || n.isChecked,
                     underClickable = underClickable && !clickable,
+                    password = n.isPassword,
                 )
                 infos += n
             }

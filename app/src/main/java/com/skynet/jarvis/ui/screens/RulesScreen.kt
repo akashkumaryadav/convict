@@ -94,6 +94,10 @@ class RulesScreen(host: MainActivity) : Screen(host) {
         val routines = column().apply { smoothList() }
         val routineRows = KeyedRows<Rule>(routines, { it.id }) { r -> routineCard(routines, r) }
 
+        // FR-40: skills are taught by showing, not by writing rules.
+        muted("Tip: to teach Skynet something inside an app, say “watch me” (or “dekho”), do it once, then say “done”. " +
+            "Your skills are listed in Memory.", 14)
+
         label("Active automations", bottomDp = 10)
         val empty = column().muted("No automations yet.", 14)
         val list = column().apply { smoothList() }

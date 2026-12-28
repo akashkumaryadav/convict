@@ -11,6 +11,8 @@ import com.skynet.jarvis.brain.LlmBrain
 import com.skynet.jarvis.core.DebugLog
 import com.skynet.jarvis.core.Replies
 import com.skynet.jarvis.exec.Untrusted
+import com.skynet.jarvis.skills.SkillStep
+import com.skynet.jarvis.skills.SkillSteps
 import kotlinx.coroutines.delay
 
 /**
@@ -59,8 +61,12 @@ class ScreenAgent(
     }
 
     private suspend fun llmLoop(goal: String, done: MutableList<String>): Outcome {
+        // WS4 (FR-39): what the model did, by element identity, for skills.SkillLibrary to learn from.
+        val trace = ArrayList<SkillStep>()
+        var appPkg: String? = null // the app the goal ended in (the agent may have opened it itself)
         repeat(MAX_LLM_STEPS) { k ->
             val cap = Screen.capture() ?: return Outcome.fail("I can't see the screen.", "स्क्रीन नहीं दिख रही।")
+            appPkg = cap.snap.pkg
             val reply = llm.generate(AgentProtocol.prompt(goal, done, cap.snap))
             val op = AgentProtocol.parse(reply)
             DebugLog.log("SCREEN", "llm step ${k + 1}: ${reply?.lineSequence()?.firstOrNull()?.take(60)} → $op")
@@ -79,18 +85,27 @@ class ScreenAgent(
                     val node = (verdict as? AgentGuard.Verdict.Allow)?.node
                         ?: return Outcome.fail("I couldn't find that on screen.", "वो स्क्रीन पर नहीं मिला।")
                     Screen.click(cap, node)
+                    trace += SkillSteps.tap(node, cap.snap)
                     done += "tapped \"${node.label.ifBlank { node.viewId }.take(30)}\""
                 }
-                is AgentOp.Type -> { control.type(op.text, op.submit); done += "typed ${Screen.preview(op.text)}" }
+                is AgentOp.Type -> {
+                    control.type(op.text, op.submit); done += "typed ${Screen.preview(op.text)}"
+                    trace += SkillSteps.type(op.text, op.submit, ScreenMatcher.typingTarget(cap.snap), cap.snap)
+                }
                 AgentOp.Enter -> {
                     ScreenMatcher.typingTarget(cap.snap)?.let { Screen.submit(cap, it) }
+                    trace += SkillSteps.enter(ScreenMatcher.typingTarget(cap.snap), cap.snap)
                     done += "pressed enter"
                 }
-                is AgentOp.Scroll -> { control.scroll(op.direction); done += "scrolled ${op.direction}" }
-                AgentOp.Back -> { control.system("back"); done += "went back" }
-                is AgentOp.Open -> { control.open(op.app); delay(1_000); done += "opened ${op.app}" }
+                is AgentOp.Scroll -> { control.scroll(op.direction); done += "scrolled ${op.direction}"; trace += SkillSteps.scroll(op.direction) }
+                AgentOp.Back -> { control.system("back"); done += "went back"; trace += SkillSteps.back() }
+                is AgentOp.Open -> { control.open(op.app); delay(1_000); done += "opened ${op.app}"; trace += SkillSteps.open(op.app) }
                 AgentOp.Wait -> { delay(800); done += "waited" }
-                AgentOp.Done -> return Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
+                AgentOp.Done -> {
+                    // Verified success (the model said done on a goal it was driving): offer the trace for learning.
+                    appPkg?.let { pkg -> runCatching { onGoalCompleted?.invoke(goal, pkg, trace.toList()) } }
+                    return Outcome.ok(Replies.p.done("en"), Replies.p.done("hi"))
+                }
                 is AgentOp.Fail -> Untrusted.inline(op.reason, 80).let { why ->
                     return Outcome.fail("I couldn't finish: $why", "पूरा नहीं हो पाया: $why")
                 }
@@ -118,6 +133,12 @@ class ScreenAgent(
     }
 
     companion object {
+        /**
+         * WS4 hook (FR-39): the agent completed [goal] in the app [pkg] with these steps; the skill library
+         * learns or repairs a skill from it. Minimal declaration here; WS3 owns this loop and may move it.
+         */
+        @Volatile var onGoalCompleted: ((goal: String, pkg: String, steps: List<SkillStep>) -> Unit)? = null
+
         const val MAX_LLM_STEPS = 6
         const val SETTLE_MS = 450L
     }

@@ -104,6 +104,8 @@ object FastParser {
             if (Lang.isDevanagari(w)) w.dropLast(2) + " को" else w.dropLast(2) + " ko"
         }
         if (text.isEmpty()) return null
+        // FR-40: "watch me" / "dekho" / "मैं दिखाता हूँ" starts a demonstration.
+        if (com.skynet.jarvis.skills.WatchMePhrases.isStart(text)) return Rule(actions = listOf(Action.WatchMe))
         // "when I say movie night, open YouTube and …" / "jab main bolu X to …": a spoken-trigger routine,
         // its steps parsed by this same chain grammar (all of them, or the LLM gets the sentence).
         RoutinePhrases.parseDefinition(text) { steps -> parse(steps)?.takeIf { it.trigger is Trigger.Now }?.actions }

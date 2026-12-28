@@ -20,6 +20,8 @@ enum class ResKind(val budgetMs: Long?) {
     WAKE_LOCK(60_000L),
     LOCATION(2 * 60_000L),
     SENSOR(null),
+    /** Extra accessibility events while "watch me" records a demonstration (FR-40); at most 5 min. */
+    SCREEN_EVENTS(5 * 60_000L),
 }
 
 /**

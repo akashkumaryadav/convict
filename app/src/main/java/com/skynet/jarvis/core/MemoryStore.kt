@@ -31,6 +31,8 @@ class MemoryStore(
     private val onPlacesChanged: suspend () -> Unit = {},
     /** Access-log line for each change (no phone numbers or UPI ids in it). */
     private val note: (String) -> Unit = {},
+    /** Learned skills (FR-39, FR-40): listed, renamed and deleted on the Memory screen. */
+    val skills: com.skynet.jarvis.skills.SkillLibrary? = null,
 ) {
     // ── contact nicknames ──
 
@@ -90,6 +92,23 @@ class MemoryStore(
 
     suspend fun deleteAccess(id: Long) { access()?.delete(id) }
     suspend fun clearAccess() { access()?.clear() }
+
+    // ── skills ──
+
+    /** Per app (by app name), most used first. */
+    fun skillsByApp(): Map<String, List<com.skynet.jarvis.skills.Skill>> =
+        skills?.store?.all().orEmpty()
+            .sortedWith(compareByDescending<com.skynet.jarvis.skills.Skill> { it.successCount }.thenByDescending { it.lastUsed })
+            .groupBy { it.app.ifBlank { it.pkg } }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+    fun renameSkill(id: String, name: String): Boolean =
+        (skills?.rename(id, name) == true).also { if (it) note("Renamed a skill → \"${name.trim()}\"") }
+
+    fun deleteSkill(id: String) {
+        val s = skills?.store?.get(id) ?: return
+        skills.delete(id)
+        note("Deleted skill \"${s.name}\"")
+    }
 
     // ── learned habits ──
 

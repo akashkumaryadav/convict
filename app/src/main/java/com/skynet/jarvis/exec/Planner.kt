@@ -9,17 +9,61 @@ import com.skynet.jarvis.os.Cmd
 import com.skynet.jarvis.os.Grammar
 import com.skynet.jarvis.rules.Action
 import com.skynet.jarvis.rules.Describe
+import com.skynet.jarvis.skills.ElementLocator
+import com.skynet.jarvis.skills.SkillLookup
+import com.skynet.jarvis.skills.SkillMatcher
+import com.skynet.jarvis.skills.SkillOp
+import com.skynet.jarvis.skills.SkillStep
+import com.skynet.jarvis.skills.SkillSteps
 
 /**
  * Actions → ordered steps, each with its expected outcome, risk and retry safety (FR-01). Pure.
  * A screen goal the grammar understands expands into ordinary steps, so it runs in the same loop
  * (verified, stoppable, on the card) instead of a second loop inside the screen agent.
+ * A learned skill (FR-39) comes first: its steps replay without the model, each verified the same way.
  */
-class Planner(private val parseGoal: (String) -> List<Cmd>? = Grammar::parseGoal) {
+class Planner(
+    private val parseGoal: (String) -> List<Cmd>? = Grammar::parseGoal,
+    private val skills: SkillLookup = SkillLookup.NONE,
+) {
 
     fun plan(actions: List<Action>): List<PlannedStep> = actions.flatMapIndexed { i, a ->
+        if (a is Action.ScreenAct) skills.match(a.goal)?.let { m -> return@flatMapIndexed skillSteps(m, a.goal, i) }
         val cmds = (a as? Action.ScreenAct)?.let { parseGoal(it.goal) }?.takeIf { it.isNotEmpty() }
         cmds?.mapIndexed { k, c -> screenStep(c, a.goal, insideApp = k > 0, index = i) } ?: listOf(step(a, i))
+    }
+
+    /** A skill's steps with the goal's slot values filled in; the same risk policy as any other step. */
+    private fun skillSteps(m: SkillMatcher.Match, goal: String, index: Int): List<PlannedStep> =
+        m.skill.steps.mapIndexed { k, raw ->
+            val s = fill(raw, m.values)
+            val label = s.label()
+            PlannedStep(
+                step = Step.Skill(s, goal, m.skill.id, k), expectation = expectation(s), risk = risk(s),
+                idempotent = s.op is SkillOp.Open || (s.op as? SkillOp.Type)?.submit == false,
+                label = label, describe = label.replaceFirstChar { it.lowercase() }, actionIndex = index,
+            )
+        }
+
+    private fun fill(s: SkillStep, values: Map<String, String>): SkillStep {
+        val op = s.op
+        val typed = if (op is SkillOp.Type && op.slot != null) op.copy(slot = null, literal = values[op.slot].orEmpty()) else op
+        return SkillStep(typed, s.target?.let { t -> t.copy(label = ElementLocator.fill(t.label, values), hint = ElementLocator.fill(t.hint, values)) })
+    }
+
+    private fun expectation(s: SkillStep): Expectation = when (val op = s.op) {
+        is SkillOp.Open -> Expectation.AppInFront(op.app)
+        is SkillOp.Type -> if (op.submit) Expectation.ScreenChanged else Expectation.TextEntered(s.text().orEmpty())
+        SkillOp.Tap, is SkillOp.Scroll, SkillOp.Back, SkillOp.Enter -> Expectation.ScreenChanged
+    }
+
+    /** Through [Risk] like every other step: a Send button or a submitted message still gets a review. */
+    private fun risk(s: SkillStep): Risk = when (val op = s.op) {
+        is SkillOp.Open, is SkillOp.Scroll -> Risk.SENSITIVE
+        SkillOp.Tap -> Risk.of(Action.Tap(listOf(s.target?.label, s.target?.viewId?.replace('_', ' ')).filterNot { it.isNullOrBlank() }.joinToString(" ")))
+        is SkillOp.Type -> Risk.of(Action.TypeText(s.text().orEmpty(), op.submit && !SkillSteps.isSearchField(s.target)))
+        SkillOp.Enter -> Risk.of(Action.TypeText("", submit = !SkillSteps.isSearchField(s.target)))
+        SkillOp.Back -> Risk.of(Action.SystemCmd("back"))
     }
 
     private fun step(a: Action, index: Int) = PlannedStep(

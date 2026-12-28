@@ -27,8 +27,21 @@ class MigrationTest {
         assertTrue("index differs from Room's", impl.contains(Migrations.INDEX_RECEIPTS))
     }
 
+    @Test fun skillsMigrationMatchesRoomsSchema() {
+        assumeTrue("generated Room code not found", generated != null)
+        val impl = generated!!.readText()
+        assertTrue("CREATE TABLE differs from Room's", impl.contains(Migrations.CREATE_SKILLS.replace("\"", "\\\"")))
+        assertTrue("index differs from Room's", impl.contains(Migrations.INDEX_SKILLS))
+    }
+
+    @Test fun skillsMigrationIsAdditive() {
+        val sql = listOf(Migrations.CREATE_SKILLS, Migrations.INDEX_SKILLS)
+        assertTrue(sql.all { it.startsWith("CREATE ") && it.contains("IF NOT EXISTS") })
+        assertTrue(sql.none { Regex("\\b(DROP|DELETE|ALTER)\\b", RegexOption.IGNORE_CASE).containsMatchIn(it) })
+    }
+
     @Test fun everyVersionHasAPath() {
         val versions = AppDatabase.MIGRATIONS.map { it.startVersion to it.endVersion }
-        assertEquals(listOf(1 to 2), versions)
+        assertEquals(listOf(1 to 2, 2 to 3), versions)
     }
 }

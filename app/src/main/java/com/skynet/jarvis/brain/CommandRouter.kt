@@ -18,6 +18,10 @@ import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleJson
 import com.skynet.jarvis.rules.Routines
+import com.skynet.jarvis.os.Grammar
+import com.skynet.jarvis.rules.Action
+import com.skynet.jarvis.skills.SkillLookup
+import com.skynet.jarvis.skills.WatchMe
 
 /** How a command was understood — without running it (Debug → Command lab). */
 data class Analysis(
@@ -42,6 +46,10 @@ class CommandRouter(
     private val compiler: RuleCompiler,
     private val coordinator: Coordinator,
     private val tracker: TaskTracker = TaskTracker.shared,
+    /** FR-39: a goal a learned skill knows skips the on-device LLM (replayed step by step instead). */
+    private val skills: SkillLookup = SkillLookup.NONE,
+    /** FR-40: the "watch me" conversation ("done" / the name), when one is going on. */
+    private val watchMe: () -> WatchMe? = { null },
 ) {
     /**
      * @param session the voice conversation's context (follow-ups: "search lofi" after "open YouTube",
@@ -57,9 +65,12 @@ class CommandRouter(
         val fastMs = System.currentTimeMillis() - start
         var raw: String? = null
         var perf = "fast ${fastMs}ms"
+        val skill = if (fast == null) Grammar.prep(utterance).takeIf { it.isNotBlank() && skills.match(it) != null }
+            ?.let { Rule(actions = listOf(Action.ScreenAct(it))) } else null
         val (rule, source) = when {
             repeat != null -> fast to "fast path (repeat)"
             fast != null -> fast to if (fast.actions.size > 1) "fast path (${fast.actions.size}-step chain)" else "fast path"
+            skill != null -> skill to "learned skill"
             !compiler.available -> null to "LLM not installed"
             else -> {
                 Perf.mark("fast path miss → LLM", "${fastMs}ms")
@@ -89,6 +100,8 @@ class CommandRouter(
         if (ownTurn) Perf.begin("typed")
         val source = if (ownTurn) Source.TYPED else Source.VOICE
         return try {
+            // "done" / the skill's name while "watch me" is on ("bas" here means done, not stop).
+            watchMe()?.handle(utterance, ask)?.let { return it }
             if (StopCommand.matches(utterance)) stop(utterance)?.let { return it }
             // Spoken-trigger routines first; they go through the same card / unlock / review path.
             val routine = Routines.match(utterance)

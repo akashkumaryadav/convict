@@ -60,11 +60,12 @@ class Preflight(private val probe: DeviceProbe) {
 
     private fun needsAccessibility(s: PlannedStep): Boolean = when (val st = s.step) {
         is Step.Do -> when (val a = st.action) {
-            is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.ScreenAct -> true
+            is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.ScreenAct, Action.WatchMe -> true
             is Action.SystemCmd -> a.command.lowercase() in a11ySystem
             else -> false
         }
         is Step.Screen -> s.actsOnScreen || (st.cmd is Cmd.System && st.cmd.command.lowercase() in a11ySystem)
+        is Step.Skill -> true
         is Step.ModelGoal -> true
     }
 

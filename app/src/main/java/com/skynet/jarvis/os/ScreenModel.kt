@@ -22,6 +22,8 @@ data class UiNode(
     val selected: Boolean = false,
     /** Not clickable itself but sits inside a clickable row (text of a list item). */
     val underClickable: Boolean = false,
+    /** A password field (AccessibilityNodeInfo.isPassword): never typed into, recorded or learned. */
+    val password: Boolean = false,
 ) {
     val label: String get() = text.ifBlank { desc.ifBlank { hint } }
     val area: Long get() = (r - l).toLong().coerceAtLeast(0) * (b - t).toLong().coerceAtLeast(0)
@@ -69,7 +71,8 @@ sealed interface SearchBox {
 
 /** Pure decisions over a snapshot: which element did the user mean? */
 object ScreenMatcher {
-    private val searchWords = Regex("search|find|query|explore|खोज|सर्च|ढूंढ|ढूँढ", RegexOption.IGNORE_CASE)
+    /** Words that name a search box or search button (shared with skills/). */
+    internal val searchWords = Regex("search|find|query|explore|खोज|सर्च|ढूंढ|ढूँढ", RegexOption.IGNORE_CASE)
     private val fillerWords = Regex(
         "\\b(the|a|an|on|button|icon|tab|option|link|wala|waala|vala|par|pe)\\b|(बटन|वाला|वाली|पर|पे)",
         RegexOption.IGNORE_CASE,
