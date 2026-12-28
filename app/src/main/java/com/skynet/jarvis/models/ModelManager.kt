@@ -124,12 +124,12 @@ object ModelCatalog {
      * PIN BEFORE USE: [VOICE_ID_SHA256] must be the SHA-256 of exactly this file (download it once on a
      * trusted machine and run `shasum -a 256`). Until then the download is refused (fail closed).
      */
-    const val VOICE_ID_SHA256 = "" // TODO(FR-41): pin sha256 of 3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx
+    const val VOICE_ID_SHA256 = "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5" // pinned 2026-12-28, 29,596,979 bytes
 
     val voiceId = ModelOption(
         "voice-id-campplus", ModelKind.VOICE_ID, "Voice ID · CAM++ speaker model",
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
-        28_000_000, gated = false, pageUrl = "https://github.com/modelscope/3D-Speaker",
+        29_596_979, gated = false, pageUrl = "https://github.com/modelscope/3D-Speaker",
         sha256 = VOICE_ID_SHA256.ifBlank { null }, pinRequired = true,
     )
 
