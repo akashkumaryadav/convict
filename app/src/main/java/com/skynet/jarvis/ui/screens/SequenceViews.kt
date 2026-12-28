@@ -35,6 +35,11 @@ class SkeletonReplayView(ctx: Context, private val take: FloatArray, private val
     private val bg = Paint().apply { color = Neo.BG }
     private val scratch = FloatArray(SeqMath.SHAPE)
     private val path = Path()
+    private val rect = android.graphics.RectF()
+    private val fit = FloatArray(3)
+    private val radius = Neo.dp(ctx, 8).toFloat()
+    private val pad = Neo.dp(ctx, 10).toFloat()
+    private val jointR = Neo.dp(ctx, 2).toFloat()
 
     // Fit every frame (hand + travel) into the view.
     private val minX: Float; private val maxX: Float; private val minY: Float; private val maxY: Float
@@ -64,26 +69,23 @@ class SkeletonReplayView(ctx: Context, private val take: FloatArray, private val
     }
 
     override fun onDraw(c: Canvas) {
+        // Allocation-free per frame (FR-42): the fit is pure (ViewFit), the rect and arrays are reused.
         val w = width.toFloat(); val h = height.toFloat()
-        val r = Neo.dp(context, 8).toFloat()
-        c.drawRoundRect(RectF(0f, 0f, w, h), r, r, bg)
-        val pad = Neo.dp(context, 10).toFloat()
-        val s = minOf((w - 2 * pad) / max(maxX - minX, 1e-3f), (h - 2 * pad) / max(maxY - minY, 1e-3f))
-        val ox = w / 2 + (minX + maxX) / 2 * s // mirrored: x → −x
-        val oy = h / 2 - (minY + maxY) / 2 * s
-        fun px(x: Float) = ox - x * s
-        fun py(y: Float) = oy + y * s
+        rect.set(0f, 0f, w, h)
+        c.drawRoundRect(rect, radius, radius, bg)
+        com.skynet.jarvis.ui.debug.ViewFit.fitMirrored(minX, maxX, minY, maxY, w, h, pad, fit)
 
-        // Wrist travel path.
-        path.reset()
-        frames.forEachIndexed { i, f -> if (i == 0) path.moveTo(px(f[0]), py(f[1])) else path.lineTo(px(f[0]), py(f[1])) }
+        // Wrist travel path (the same every frame for a given size).
+        if (pathW != w || pathH != h) {
+            pathW = w; pathH = h
+            path.reset()
+            for (i in frames.indices) { val f = frames[i]; if (i == 0) path.moveTo(px(f[0]), py(f[1])) else path.lineTo(px(f[0]), py(f[1])) }
+        }
         c.drawPath(path, trail)
 
         if (anim == null) {
             // Static: ghosted key frames, last one solid.
-            listOf(0, SeqMath.FRAMES / 3, 2 * SeqMath.FRAMES / 3, SeqMath.FRAMES - 1).forEachIndexed { k, n ->
-                drawHand(c, frames[n], n, if (k == 3) 255 else 70, ::px, ::py)
-            }
+            for (k in KEY_FRAMES.indices) { val n = KEY_FRAMES[k]; drawHand(c, frames[n], n, if (k == KEY_FRAMES.size - 1) 255 else 70) }
             return
         }
         val pos = phase * (SeqMath.FRAMES - 1)
@@ -91,20 +93,33 @@ class SkeletonReplayView(ctx: Context, private val take: FloatArray, private val
         val u = pos - n
         val a = frames[n]; val b = frames[n + 1]
         for (i in scratch.indices) scratch[i] = a[i] + (b[i] - a[i]) * u
-        drawHand(c, scratch, n, 255, ::px, ::py)
+        drawHand(c, scratch, n, 255)
     }
 
-    private fun drawHand(c: Canvas, f: FloatArray, n: Int, alpha: Int, px: (Float) -> Float, py: (Float) -> Float) {
+    private var pathW = -1f
+    private var pathH = -1f
+    private fun px(x: Float) = com.skynet.jarvis.ui.debug.ViewFit.mx(fit, x)
+    private fun py(y: Float) = com.skynet.jarvis.ui.debug.ViewFit.my(fit, y)
+
+    private fun drawHand(c: Canvas, f: FloatArray, n: Int, alpha: Int) {
         // Palm towards the camera = blue, back of the hand = lime (so turning over is visible).
         val facing = take[n * SeqMath.F + SeqMath.FACE]
         bone.color = if (facing >= 0f) Neo.DATA else Neo.ACCENT
         bone.alpha = alpha; joint.alpha = alpha
-        for ((i, j) in LandmarkOverlay.CONNECTIONS) c.drawLine(px(f[2 * i]), py(f[2 * i + 1]), px(f[2 * j]), py(f[2 * j + 1]), bone)
-        val jr = Neo.dp(context, 2).toFloat()
-        for (i in 0 until 21) c.drawCircle(px(f[2 * i]), py(f[2 * i + 1]), jr, joint)
+        val bones = LandmarkOverlay.BONES
+        var k = 0
+        while (k < bones.size) {
+            val i = bones[k]; val j = bones[k + 1]
+            c.drawLine(px(f[2 * i]), py(f[2 * i + 1]), px(f[2 * j]), py(f[2 * j + 1]), bone)
+            k += 2
+        }
+        for (i in 0 until 21) c.drawCircle(px(f[2 * i]), py(f[2 * i + 1]), jointR, joint)
     }
 
-    private companion object { const val REST_MS = 500L }
+    private companion object {
+        const val REST_MS = 500L
+        val KEY_FRAMES = intArrayOf(0, SeqMath.FRAMES / 3, 2 * SeqMath.FRAMES / 3, SeqMath.FRAMES - 1)
+    }
 }
 
 /** Recording timeline: a thin track that fills as the clip grows towards the 5 s maximum. */

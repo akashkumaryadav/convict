@@ -30,40 +30,52 @@ class LandmarkOverlay(ctx: Context) : View(ctx) {
         color = Neo.TEXT; typeface = Neo.bold; textSize = Neo.dp(ctx, 14).toFloat(); letterSpacing = 0.12f
     }
 
+    private val box = FloatArray(4)
+    private val pad = Neo.dp(ctx, 10).toFloat()
+    private val jointR = Neo.dp(ctx, 4).toFloat()
+    /** The label and its width, rebuilt only when the pose / armed / hand-present state changes (not per frame). */
+    private var label = "NO HAND"
+    private var labelW = labelText.measureText(label)
+
     fun update(hand: List<P>?, pose: Pose, armed: Boolean) {
+        val relabel = (hand == null) != (this.hand == null) || pose != this.pose || armed != this.armed
         this.hand = hand; this.pose = pose; this.armed = armed
+        if (relabel) {
+            label = if (hand == null) "NO HAND" else "${pose.name}${if (armed) "  ·  ARMED" else ""}"
+            labelW = labelText.measureText(label)
+        }
         invalidate()
     }
 
     override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat()
-        // Image rect of a 3:4 portrait frame fitted into the view.
-        val imgAspect = 3f / 4f
-        val (iw, ih) = if (w / h > imgAspect) (h * imgAspect) to h else w to (w / imgAspect)
-        val ox = (w - iw) / 2; val oy = (h - ih) / 2
-        fun px(p: P) = ox + (1f - p.x) * iw // mirrored like the front preview
-        fun py(p: P) = oy + p.y * ih
+        // ~30 Hz while the camera runs: no allocation here (FR-42). Image rect of a 3:4 portrait frame fitted into the view.
+        ViewFit.letterbox(width.toFloat(), height.toFloat(), 3f / 4f, box)
+        val ox = box[ViewFit.X]; val oy = box[ViewFit.Y]
 
         val hd = hand
-        val label = if (hd == null) "NO HAND" else "${pose.name}${if (armed) "  ·  ARMED" else ""}"
-        val tw = labelText.measureText(label)
-        val pad = Neo.dp(context, 10).toFloat()
-        c.drawRect(ox, oy, ox + tw + pad * 2, oy + labelText.textSize + pad * 2, labelBg)
+        c.drawRect(ox, oy, ox + labelW + pad * 2, oy + labelText.textSize + pad * 2, labelBg)
         c.drawText(label, ox + pad, oy + pad + labelText.textSize * 0.85f, labelText)
         if (hd == null || hd.size < 21) return
 
         bone.color = if (armed) Neo.ACCENT else Neo.DATA
-        for ((a, b) in CONNECTIONS) c.drawLine(px(hd[a]), py(hd[a]), px(hd[b]), py(hd[b]), bone)
-        val r = Neo.dp(context, 4).toFloat()
-        hd.forEachIndexed { i, p ->
-            val isTip = i in TIPS
-            tip.color = if (armed) Neo.ACCENT else Neo.DATA
-            c.drawCircle(px(p), py(p), if (isTip) r * 1.6f else r, if (isTip) tip else joint)
+        tip.color = bone.color
+        var k = 0
+        while (k < BONES.size) {
+            val a = hd[BONES[k]]; val b = hd[BONES[k + 1]]
+            c.drawLine(px(a), py(a), px(b), py(b), bone)
+            k += 2
+        }
+        for (i in 0 until hd.size) {
+            val p = hd[i]
+            val isTip = i == 4 || i == 8 || i == 12 || i == 16 || i == 20
+            c.drawCircle(px(p), py(p), if (isTip) jointR * 1.6f else jointR, if (isTip) tip else joint)
         }
     }
 
+    private fun px(p: P) = box[ViewFit.X] + (1f - p.x) * box[ViewFit.W] // mirrored like the front preview
+    private fun py(p: P) = box[ViewFit.Y] + p.y * box[ViewFit.H]
+
     companion object {
-        private val TIPS = setOf(4, 8, 12, 16, 20)
         val CONNECTIONS = listOf(
             0 to 1, 1 to 2, 2 to 3, 3 to 4,
             0 to 5, 5 to 6, 6 to 7, 7 to 8,
@@ -71,5 +83,7 @@ class LandmarkOverlay(ctx: Context) : View(ctx) {
             9 to 13, 13 to 14, 14 to 15, 15 to 16,
             13 to 17, 0 to 17, 17 to 18, 18 to 19, 19 to 20,
         )
+        /** [CONNECTIONS] flattened (a, b, a, b…) for allocation-free drawing. */
+        val BONES: IntArray = CONNECTIONS.flatMap { listOf(it.first, it.second) }.toIntArray()
     }
 }

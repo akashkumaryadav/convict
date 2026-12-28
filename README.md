@@ -240,6 +240,11 @@ Skynet doesn't run everything at once (Setup → **Battery**):
 - **Location assistant:** tap **"I'm home now — remember this Wi-Fi"** once. When you leave
   (home Wi-Fi lost plus walking, or the car connects) with location off, Skynet asks whether to turn it on; when you're
   back home, it switches it off again. It only ever turns off location it turned on itself.
+- **Last 24 h** (Setup → Battery, and Debug → Battery): a per-feature ledger (wake word, voice command,
+  voice ID, gesture camera, AI model loaded, AI inference, neural voice, audio focus, banking poller,
+  agent session, Watch me, location, sensors, suggestion & routine alarms) of minutes held and wakeups,
+  in hourly buckets kept on the phone. Features you don't use show zero. Screen loops (status pill, Home
+  refresh, Debug panels) only run while the app is on screen.
 
 ## How it stays fast
 
@@ -251,6 +256,11 @@ Each command takes the fastest route that can handle it:
 4. **On-device Gemma**: runs on the GPU, stays loaded while listening, uses a compact prompt with a reused fixed part, and stops generating as soon as the answer is complete. It handles conditional or unusual requests and multi-step tasks on screen.
 
 Debug → Log → **PERF** shows how long each stage took.
+
+Smoothness (FR-42): **Debug → Frames** measures frame times (p50 / p95 / worst / jank %) per screen and for
+the task card, for up to 5 minutes, then stops on its own. Idle screens draw nothing. A release build
+(`./gradlew assembleRelease`, same signing key as debug) ships a Baseline Profile, so startup and the
+main screens are precompiled on install.
 
 ## Kill switch
 
@@ -273,6 +283,8 @@ The **Debug** tab lets you test each part on its own. Dry run is on by default, 
 - **Senses**: accessibility and foreground app status, test Back and swipe, and fake WhatsApp, call-ended and place-entered events so you can watch your rules fire.
 - **SMS parser**: paste a bank SMS and see the amount, merchant and category it reads.
 - **Log**: a live, filterable feed of EVENT / RULE / ACTION / GESTURE / VOICE / BRAIN / NET.
+- **Frames**: frame-time measurement per screen (see *How it stays fast*).
+- **Battery**: the last-24-hour per-feature ledger.
 
 ## Model choices (all free, all on-device)
 
