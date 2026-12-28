@@ -109,6 +109,45 @@ Tap **▶ Start Skynet**. This has to be a tap: Android blocks microphone servic
 boot, so after a reboot you'll get a "tap to start" notification. Then just say **"Convict"**,
 wait for the beep, and speak.
 
+## v0.9: navigate the phone, banking apps, your voice only
+
+**Banking mode (Setup → Banking mode).** BHIM and many banking/UPI apps refuse to run while a
+sideloaded accessibility service is on. Skynet doesn't hide from that check. It **genuinely turns its
+accessibility off** before it opens a protected app (and the moment one comes to the front), then
+turns it back on about 2 s after you leave. That needs the adb `WRITE_SECURE_SETTINGS` grant and
+Usage access. Without them you get one "Turn back on" notification. Skynet never taps, types or reads
+inside protected apps, and never types into password, OTP, PIN, UPI PIN or CVV fields in any app.
+BHIM is on the list by default. PhonePe, GPay, Paytm and bank apps are offered as suggestions.
+
+**Agent cursor.** Before every on-screen tap, type or scroll, a small pointer glides to the target
+with a label ("Tapping *Network & internet*"), then acts. Touch the screen any time to take over:
+the task pauses with "Your turn" · Resume / Stop. A screen task ends by itself after 5 minutes without
+progress or when the screen turns off. Setup → Show agent cursor.
+
+**Air cursor** (opt-in, Setup → Air cursor). In gesture mode, arm and hold ☝ still: your fingertip
+moves a pointer (1€-filtered, 60 fps). Pinch = tap, pinch-hold = long-press, pinch and move = drag,
+✌ up/down = scroll, ✊ = back to gestures. It never presses inside protected apps.
+
+**Smarter screen tasks.** A short plan first, progress on the card, then act, check and reflect.
+If a step changes nothing it re-plans, and it backs out of dead ends. It asks **"Keep going?"** after
+8 screens (Setup: 4–20). Screens are trimmed to numbered elements, and the fixed instructions stay
+prefilled, so each step sends the model 60–76% less text.
+
+**Skills and "watch me".** A task the AI completed is saved as a skill and replayed next time
+without the AI, every step still checked. If an app changed, the AI takes over from that step and the
+skill is repaired. Say **"watch me"** / "dekho" / "देखो", do it yourself, say "done" / "ho gaya" and
+name it. The text you typed becomes a slot ("search {q} on YouTube"). Password fields and message
+bodies are never recorded. Memory → Skills lists, previews, renames and deletes them.
+
+**Voice ID** (Setup → Voice ID). See below. Only your voice can approve calls, messages, payments and
+unlocking.
+
+**Fast and frugal.** Debug → Frames shows p50/p95 frame times against 16.6 ms. Battery card →
+"Last 24 h" shows active time and wake-ups per feature. New features cost nothing while unused.
+The release APK carries a Baseline Profile for faster startup.
+
+Requirements FR-27…FR-44, research basis and tests: `docs/FR_PLAN_v09.md`.
+
 ## Reliable, checked actions (v0.8)
 
 Every action, whether from voice, typing, a gesture, a routine, an automation or a suggestion, goes
