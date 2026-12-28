@@ -85,7 +85,9 @@ class Graph(context: Context) {
     // The only network access in the app: model downloads, every request logged.
     val netLog = NetLogDatabase.get(app).dao()
     val net = Net(netLog)
-    val models = ModelManager(app, net, prefs, llm, speaker::onNeuralVoiceChanged)
+    val models = ModelManager(app, net, prefs, llm, speaker::onNeuralVoiceChanged) { voiceId.modelChanged() }
+    /** FR-41 Voice ID: model on demand, voiceprint encrypted on the phone only. */
+    val voiceId by lazy { com.skynet.jarvis.voice.SpeakerVerifier(app, prefs) }
 
     init {
         Replies.bind(prefs)

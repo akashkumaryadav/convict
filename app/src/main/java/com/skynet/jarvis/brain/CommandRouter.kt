@@ -14,6 +14,7 @@ import com.skynet.jarvis.exec.Coordinator
 import com.skynet.jarvis.exec.Request
 import com.skynet.jarvis.exec.Risk
 import com.skynet.jarvis.exec.Source
+import com.skynet.jarvis.exec.VoiceProof
 import com.skynet.jarvis.rules.Describe
 import com.skynet.jarvis.rules.Rule
 import com.skynet.jarvis.rules.RuleJson
@@ -84,7 +85,12 @@ class CommandRouter(
      * @param ask speaks a question and returns the user's answer (voice), or auto-confirms (typed UI).
      * @return what to say back.
      */
-    suspend fun handle(utterance: String, session: SessionContext? = null, ask: suspend (String) -> String?): String {
+    suspend fun handle(
+        utterance: String, session: SessionContext? = null,
+        /** FR-41: the spoken command's speaker check (null for typed commands: unaffected). */
+        voice: VoiceProof? = null,
+        ask: suspend (String) -> String?,
+    ): String {
         val ownTurn = !Perf.active          // typed commands: trace them as their own turn
         if (ownTurn) Perf.begin("typed")
         val source = if (ownTurn) Source.TYPED else Source.VOICE
@@ -92,7 +98,7 @@ class CommandRouter(
             if (StopCommand.matches(utterance)) stop(utterance)?.let { return it }
             // Spoken-trigger routines first; they go through the same card / unlock / review path.
             val routine = Routines.match(utterance)
-            if (routine != null) runRoutine(routine, utterance, session, ask) else handleInner(utterance, session, source, ask)
+            if (routine != null) runRoutine(routine, utterance, session, voice, ask) else handleInner(utterance, session, source, voice, ask)
         } finally { if (ownTurn) Perf.end() }
     }
 
@@ -108,7 +114,7 @@ class CommandRouter(
     /** Card / notification / thumbs-down "stop": same as saying it. */
     fun stop(): Int = coordinator.stopAll()
 
-    private suspend fun runRoutine(routine: Rule, utterance: String, session: SessionContext?, ask: suspend (String) -> String?): String {
+    private suspend fun runRoutine(routine: Rule, utterance: String, session: SessionContext?, voice: VoiceProof?, ask: suspend (String) -> String?): String {
         val lang = Lang.detect(utterance)
         val name = Routines.name(routine)
         DebugLog.log("BRAIN", "\"$utterance\" → routine \"$name\" (${routine.actions.size} steps)")
@@ -117,11 +123,11 @@ class CommandRouter(
         return coordinator.run(Request(
             Source.ROUTINE, rule, lang, title = "Routine · $name", summary = description,
             approval = Approval.Voice(ask), showCard = true, onStepDone = session?.let { s -> s::observe },
-            beforeRun = { Routines.noteRan(routine) },
+            beforeRun = { Routines.noteRan(routine) }, voice = voice,
         )).reply.also { Perf.mark("action dispatched", "routine") }
     }
 
-    private suspend fun handleInner(utterance: String, session: SessionContext?, source: Source, ask: suspend (String) -> String?): String {
+    private suspend fun handleInner(utterance: String, session: SessionContext?, source: Source, voice: VoiceProof?, ask: suspend (String) -> String?): String {
         val a = analyze(utterance, session)
         val lang = a.lang
         // FR-12: say exactly why the on-device AI couldn't help (missing / loading / timed out / no plan).
@@ -131,6 +137,7 @@ class CommandRouter(
         return coordinator.run(Request(
             source, rule, lang, title = utterance, summary = a.description ?: Describe.rule(rule),
             approval = Approval.Voice(ask), learn = true, onStepDone = session?.let { s -> s::observe },
+            voice = voice.takeIf { source == Source.VOICE },
         )).reply.also { Perf.mark("action dispatched") }
     }
 

@@ -44,8 +44,11 @@ class VoiceSession(
     private val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
     private val audio = ctx.getSystemService(AudioManager::class.java)
 
-    /** @param trigger what started the conversation ("wake word", "talk button") — for the PERF trace. */
-    suspend fun run(trigger: String = "talk") {
+    /**
+     * @param trigger what started the conversation ("wake word", "talk button") — for the PERF trace.
+     * @param voice FR-41: the wake word's speaker check; follow-up turns in the same conversation share it.
+     */
+    suspend fun run(trigger: String = "talk", voice: com.skynet.jarvis.exec.VoiceProof? = null) {
         if (!busy.compareAndSet(false, true)) return
         if (!Perf.active) Perf.begin(trigger)
         val session = SessionContext()
@@ -100,7 +103,7 @@ class VoiceSession(
                 }
                 DebugLog.log("VOICE", "${if (followUp) "follow-up ${turn}" else "heard"}: \"$heard\"")
                 tracker.heard(heard)
-                val reply = router.handle(heard, session) { question ->
+                val reply = router.handle(heard, session, voice) { question ->
                     // Confirmation is just another turn: speak (mic closed), then listen for yes/no.
                     // The card's / notification's buttons may answer first: then this is cancelled.
                     try {

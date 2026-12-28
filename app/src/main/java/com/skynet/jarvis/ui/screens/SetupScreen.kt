@@ -70,6 +70,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         bankingCard(root)
         modelsCard(root)
         voiceCard(root)
+        voiceIdCard(root) // FR-41
         peopleCard(root)
         placesCard(root)
         root.card(accentTop = Neo.ACCENT) {

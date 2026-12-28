@@ -377,6 +377,7 @@ class MainActivity : ComponentActivity() {
 
     /** Nothing goes online without this: shows exactly what will be sent, then grants one purpose. */
     fun downloadWithConsent(opt: ModelOption) {
+        opt.integrityProblem?.let { toast(it); return } // fail closed: an unpinned model never goes online
         val host = Uri.parse(opt.url).host.orEmpty()
         val token = JarvisApp.graph.prefs.hfToken.isNotBlank() && NetPolicy.sendsToken(host)
         confirm("Go online to download?", "${opt.label}\n\n" + NetConsent.disclosure(host, token), "Allow download") {

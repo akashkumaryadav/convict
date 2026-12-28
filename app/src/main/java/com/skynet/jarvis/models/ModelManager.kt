@@ -14,6 +14,7 @@ import com.skynet.jarvis.core.Prefs
 import com.skynet.jarvis.net.Net
 import com.skynet.jarvis.voice.JarvisService
 import com.skynet.jarvis.voice.NeuralVoice
+import com.skynet.jarvis.voice.SpeakerVerifier
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,9 @@ import java.util.zip.ZipInputStream
 enum class ModelKind {
     WAKE, LLM,
     /** Neural voices (Piper via sherpa-onnx), one per reply language, and the engine that runs them. */
-    VOICE_EN, VOICE_HI, VOICE_ENGINE;
+    VOICE_EN, VOICE_HI, VOICE_ENGINE,
+    /** FR-41: the speaker-embedding model for Voice ID (run by the same sherpa-onnx engine). */
+    VOICE_ID;
 
     /** "en" / "hi" for voice kinds. */
     val voiceLang: String? get() = when (this) { VOICE_EN -> "en"; VOICE_HI -> "hi"; else -> null }
@@ -46,9 +49,15 @@ data class ModelOption(
     val pageUrl: String? = null,
     /** If set, the download must have exactly this SHA-256 (native code is pinned). */
     val sha256: String? = null,
+    /** Fail closed: this download is refused until [sha256] is set. */
+    val pinRequired: Boolean = false,
 ) {
     /** Consent key: the download only runs while you've allowed exactly this purpose. */
     val purpose get() = "download: $label"
+
+    /** Why this may not be downloaded (an unpinned model that must be pinned), or null. */
+    val integrityProblem: String? get() =
+        if (pinRequired && sha256.isNullOrBlank()) "$label isn't available yet: its checksum hasn't been pinned in this build." else null
 }
 
 object ModelCatalog {
@@ -108,7 +117,23 @@ object ModelCatalog {
         sha256 = "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471",
     )
 
-    fun byId(id: String) = (llms + wake + voices + voiceEngine).firstOrNull { it.id == id }
+    /**
+     * FR-41 Voice ID: 3D-Speaker CAM++ (VoxCeleb, 16 kHz; Apache-2.0), packaged for sherpa-onnx's
+     * speaker-embedding extractor. Runs on the neural voice engine above.
+     *
+     * PIN BEFORE USE: [VOICE_ID_SHA256] must be the SHA-256 of exactly this file (download it once on a
+     * trusted machine and run `shasum -a 256`). Until then the download is refused (fail closed).
+     */
+    const val VOICE_ID_SHA256 = "" // TODO(FR-41): pin sha256 of 3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx
+
+    val voiceId = ModelOption(
+        "voice-id-campplus", ModelKind.VOICE_ID, "Voice ID · CAM++ speaker model",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+        28_000_000, gated = false, pageUrl = "https://github.com/modelscope/3D-Speaker",
+        sha256 = VOICE_ID_SHA256.ifBlank { null }, pinRequired = true,
+    )
+
+    fun byId(id: String) = (llms + wake + voices + voiceEngine + voiceId).firstOrNull { it.id == id }
 
     fun custom(url: String) = ModelOption(
         "custom", ModelKind.LLM, "Custom model", url.trim(), 0, gated = url.contains("huggingface.co"),
@@ -131,6 +156,8 @@ class ModelManager(
     private val llm: LlmBrain,
     /** Called with "en"/"hi" after a neural voice is installed (Speaker reloads it). */
     private val onVoiceInstalled: (String) -> Unit = {},
+    /** The Voice ID model was installed or replaced (the verifier drops a loaded copy). */
+    private val onVoiceIdInstalled: () -> Unit = {},
 ) {
     private val dir: File get() = ctx.getExternalFilesDir("models")!!.also { it.mkdirs() }
     private val llmFile get() = File(dir, "llm.task")
@@ -157,6 +184,9 @@ class ModelManager(
         ModelKind.VOICE_ENGINE -> NeuralVoice.engineFile(ctx).let { f ->
             if (f.isFile) ModelState.Installed(f.length(), "sherpa-onnx 1.13.8 · arm64") else ModelState.Missing
         }
+        ModelKind.VOICE_ID -> SpeakerVerifier.modelFile(ctx).let { f ->
+            if (f.isFile) ModelState.Installed(f.length(), "CAM++ speaker model") else ModelState.Missing
+        }
     }
 
     fun refresh() {
@@ -170,6 +200,7 @@ class ModelManager(
     /** Runs inside [ModelDownloadService] so it survives leaving the app. */
     suspend fun download(opt: ModelOption) {
         try {
+            opt.integrityProblem?.let { throw IOException(it) } // fail closed, before any network
             if (opt.gated && prefs.hfToken.isBlank()) {
                 throw IOException("This model needs a Hugging Face token. Accept the license on the model page, create a Read token, and paste it above.")
             }
@@ -268,6 +299,7 @@ class ModelManager(
             }
             ModelKind.VOICE_EN, ModelKind.VOICE_HI -> installVoice(kind.voiceLang!!, file, label)
             ModelKind.VOICE_ENGINE -> installEngine(file)
+            ModelKind.VOICE_ID -> installVoiceId(file)
         }
         set(kind, current(kind))
     }
@@ -323,6 +355,20 @@ class ModelManager(
             aar.delete()
         }
         NeuralVoice.LANGS.forEach(onVoiceInstalled)
+    }
+
+    /** The (checksum-verified) .onnx goes to internal storage, next to nothing else. */
+    private fun installVoiceId(file: File) {
+        val target = SpeakerVerifier.modelFile(ctx)
+        try {
+            if (file.length() < 1_000_000) throw IOException("That doesn't look like a speaker model (${file.length()} bytes)")
+            target.parentFile?.mkdirs()
+            target.delete()
+            if (!file.renameTo(target)) file.copyTo(target, overwrite = true)
+        } finally {
+            file.delete()
+        }
+        onVoiceIdInstalled()
     }
 
     private fun sha256(f: File): String {

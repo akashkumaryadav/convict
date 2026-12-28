@@ -165,6 +165,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("neural_voice", true)
         set(v) = sp.edit().putBoolean("neural_voice", v).apply()
 
+    /** FR-41 Voice ID mode (exec.VoiceIdMode): OFF / SENSITIVE (default) / EVERYTHING. Inactive until you enrol. */
+    var voiceIdMode: com.skynet.jarvis.exec.VoiceIdMode
+        get() = com.skynet.jarvis.exec.VoiceIdMode.of(sp.getString("voice_id_mode", null))
+        set(v) = sp.edit().putString("voice_id_mode", v.name).apply()
+
     /** Spoken confirmations for quick actions: ALWAYS / SHORT / NEEDED (core.Confirmations). */
     var confirmations: String
         get() = sp.getString("confirmations", "SHORT")!!
