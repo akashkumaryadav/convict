@@ -42,9 +42,7 @@ class AndroidProbe(private val ctx: Context) : DeviceProbe {
         return c.snap.nodes.joinToString("\n") { n -> listOf(n.text, n.desc).filter { it.isNotBlank() }.joinToString(" ") }
     }
 
-    override fun screenHash(): Int? = capture()?.snap?.let { s ->
-        s.nodes.fold(s.pkg.hashCode()) { h, n -> 31 * h + (n.text + n.desc).hashCode() * 7 + n.t * 3 + n.l + if (n.selected) 1 else 0 }
-    }
+    override fun screenHash(): Int? = capture()?.snap?.fingerprint()
 
     override fun focusedText(): String? = capture()?.snap?.let { ScreenMatcher.typingTarget(it)?.text }
 

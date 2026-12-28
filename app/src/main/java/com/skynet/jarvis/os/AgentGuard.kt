@@ -14,7 +14,8 @@ import com.skynet.jarvis.exec.Untrusted
  * Refused:
  *  - a risky button ([Safety]: send, pay, buy, delete, call…) the goal didn't ask for;
  *  - tapping an element whose own text is an instruction ([Untrusted] flagged it);
- *  - typing text or opening an app that appears only in flagged screen text, not in the goal.
+ *  - typing text or opening an app that appears only in flagged screen text, not in the goal;
+ *  - typing into a secret field (password / OTP / PIN / CVV, [SecretField]) — FR-30, for every goal.
  */
 object AgentGuard {
     sealed interface Verdict {
@@ -46,7 +47,11 @@ object AgentGuard {
                     else -> Verdict.Allow(node)
                 }
             }
-            is AgentOp.Type -> if (onlyFromFlagged(op.text, goal, flagged)) refuse(
+            is AgentOp.Type -> if (ScreenMatcher.typingTarget(snap)?.let(SecretField::isSecret) == true) refuse(
+                "I don't type into password, OTP or PIN fields. Please enter it yourself.",
+                "पासवर्ड, OTP या PIN मैं नहीं भरता। कृपया ख़ुद डालिए।",
+                "Refused to type into a secret field",
+            ) else if (onlyFromFlagged(op.text, goal, flagged)) refuse(
                 "I didn't type that: it came from text on the screen, not from you.",
                 "वह टाइप नहीं किया: वह स्क्रीन के टेक्स्ट से आया था, आपसे नहीं।",
                 "Refused to type text taken from an on-screen instruction",
@@ -67,5 +72,25 @@ object AgentGuard {
         val v = value.trim().lowercase()
         if (v.length < 2 || flagged.isEmpty() || goal.lowercase().contains(v)) return false
         return flagged.any { it.allText.lowercase().contains(v) }
+    }
+}
+
+/**
+ * FR-30: a field Skynet must never type into, read out or record: Android's own password flag, or a
+ * hint / id / label that names a password, OTP, PIN, CVV or passcode (English, Hinglish, Devanagari).
+ * TODO(WS1 merge): consolidate with safety/SecretFields (one policy, one place).
+ */
+object SecretField {
+    private val words = Regex(
+        "\\b(?:pass(?:word|code|wd)?|otp|one[- ]?time\\s+(?:password|code)|pin|m?pin|upi\\s*pin|cvv|cvc|security\\s+code|" +
+            "verification\\s+code|auth(?:entication)?\\s+code)\\b|पासवर्ड|ओटीपी|पिन",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isSecret(n: UiNode): Boolean {
+        if (n.password) return true
+        if (!n.editable) return false
+        val id = n.viewId.replace('_', ' ').replace('-', ' ')
+        return listOf(n.hint, n.desc, id, n.text.takeIf { n.text.length <= 40 }.orEmpty()).any { words.containsMatchIn(it) }
     }
 }

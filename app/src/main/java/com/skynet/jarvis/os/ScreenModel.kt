@@ -22,6 +22,11 @@ data class UiNode(
     val selected: Boolean = false,
     /** Not clickable itself but sits inside a clickable row (text of a list item). */
     val underClickable: Boolean = false,
+    // FR-37 (WS3): extra flags for ScreenPruner. FR-30 (WS3): [password] feeds AgentGuard's secret-field
+    // check; TODO(WS1 merge): consolidate with safety/SecretFields.
+    val checkable: Boolean = false,
+    val enabled: Boolean = true,
+    val password: Boolean = false,
 ) {
     val label: String get() = text.ifBlank { desc.ifBlank { hint } }
     val area: Long get() = (r - l).toLong().coerceAtLeast(0) * (b - t).toLong().coerceAtLeast(0)
@@ -32,6 +37,10 @@ data class UiNode(
 }
 
 data class ScreenSnapshot(val pkg: String, val width: Int, val height: Int, val nodes: List<UiNode>) {
+    /** Changes whenever what is on screen changes (exec.Verifier's "screen changed" check; one formula). */
+    fun fingerprint(): Int =
+        nodes.fold(pkg.hashCode()) { h, n -> 31 * h + (n.text + n.desc).hashCode() * 7 + n.t * 3 + n.l + if (n.selected) 1 else 0 }
+
     /**
      * Very compact text form for the LLM: one element per line, at most [max] lines.
      *   3 btn "Search"

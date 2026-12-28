@@ -395,6 +395,18 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             com.skynet.jarvis.agent.TaskOverlay.refresh()
         }
         muted("Shows steps, progress and \"your turn\" questions over other apps. The notification shows progress either way.")
+        text("Screen tasks", 14f, Neo.TEXT, Neo.medium)
+        val budgets = listOf(4, 8, 12, 20)
+        chips(budgets.map { "$it screens" }, budgets.indexOf(g.prefs.agentScreenBudget).coerceAtLeast(1)) { g.prefs.agentScreenBudget = budgets[it] }
+        muted("When the AI drives an app for you, it asks \"Keep going?\" after this many screens.")
+        val visionCapable = com.skynet.jarvis.vision.VisionGate.isVisionModel(g.prefs.llmName)
+        text("Describe unlabelled icons", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("Off", "On (Gemma 3n)"), if (g.prefs.agentVision && visionCapable) 1 else 0) { i ->
+            if (i == 1 && !visionCapable) { host.toast("Needs a Gemma 3n model (Setup → AI model)"); return@chips }
+            g.prefs.agentVision = i == 1
+            g.llm.visionWanted = i == 1 && visionCapable
+        }
+        muted("Only a crop of the one unlabelled button, on the phone. Never full screenshots, protected apps or secure screens. Applies the next time the model loads.")
         text("Lock screen panel", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("On", "Off"), if (g.prefs.lockScreenPanel) 0 else 1) { g.prefs.lockScreenPanel = it == 0 }
         muted("Wake word on a locked phone: quick things (time, volume, media, torch, reminders) run right away; calls, messages, apps and screen control ask you to unlock first.")

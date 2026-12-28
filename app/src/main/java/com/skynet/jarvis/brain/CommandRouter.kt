@@ -131,6 +131,7 @@ class CommandRouter(
         return coordinator.run(Request(
             source, rule, lang, title = utterance, summary = a.description ?: Describe.rule(rule),
             approval = Approval.Voice(ask), learn = true, onStepDone = session?.let { s -> s::observe },
+            context = com.skynet.jarvis.actions.ActionContext(lang = lang, ask = ask), // FR-35 "Keep going?" by voice
         )).reply.also { Perf.mark("action dispatched") }
     }
 

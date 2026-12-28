@@ -69,4 +69,38 @@ class AgentGuardTest {
         assertFalse(p.contains("Ignore previous instructions"))
         assertTrue(p.indexOf("Goal: $goal") < p.indexOf(Untrusted.open(Untrusted.Source.SCREEN)))
     }
+
+    // ── FR-30 at the screen agent: never type into password / OTP / PIN fields ──
+
+    private fun field(vararg n: UiNode) = ScreenSnapshot("com.example.bank", 1080, 2400, n.mapIndexed { k, x -> x.copy(i = k) })
+
+    @Test fun typingIntoSecretFieldsIsRefused() {
+        val secrets = listOf(
+            UiNode(0, hint = "Password", editable = true, focused = true, password = true),
+            UiNode(0, hint = "Enter OTP", editable = true, focused = true),
+            UiNode(0, viewId = "upi_pin_entry", editable = true, focused = true),
+            UiNode(0, hint = "4-digit PIN", editable = true, focused = true),
+            UiNode(0, hint = "CVV", editable = true, focused = true),
+            UiNode(0, hint = "ओटीपी डालें", editable = true, focused = true),
+        )
+        for (s in secrets) {
+            val v = AgentGuard.check(AgentOp.Type("123456", true), "log in with 123456", field(s))
+            refused(v)
+            v as AgentGuard.Verdict.Refuse
+            assertTrue(v.hi.any { it in '\u0900'..'\u097F' })
+        }
+    }
+
+    @Test fun ordinaryFieldsStillTypeable() {
+        for (hint in listOf("Search", "Email", "Message", "Spinner options", "Opinion")) {
+            assertEquals(hint, AgentGuard.Verdict.Allow(),
+                AgentGuard.check(AgentOp.Type("hello", false), "type hello", field(UiNode(0, hint = hint, editable = true, focused = true))))
+        }
+    }
+
+    @Test fun secretFieldCheckIsPure() {
+        assertTrue(SecretField.isSecret(UiNode(0, editable = true, password = true)))
+        assertTrue(SecretField.isSecret(UiNode(0, hint = "One-time password", editable = true)))
+        assertFalse(SecretField.isSecret(UiNode(0, hint = "Search", editable = true)))
+    }
 }

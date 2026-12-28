@@ -54,6 +54,8 @@ data class ActionContext(
     val incomingText: String? = null,
     val lang: String = "en",
     val spent: Double? = null,
+    /** Speaks a question and listens (voice commands only): the screen agent's "Keep going?" (FR-35). */
+    val ask: (suspend (String) -> String?)? = null,
 )
 
 class ActionExecutor(
@@ -71,7 +73,17 @@ class ActionExecutor(
 
     /** Universal app control (any installed app, any screen). The app index warms up in the background now. */
     val apps: AppControl = AppControl(ctx, AppIndex.get(ctx), DeviceControl(ctx))
-    private val screenAgent = ScreenAgent(apps, llm)
+    private val screenAgent = ScreenAgent(
+        apps, llm, probe = com.skynet.jarvis.exec.AndroidProbe(ctx), budget = { prefs.agentScreenBudget },
+        describer = com.skynet.jarvis.vision.CroppingIconDescriber(
+            com.skynet.jarvis.vision.AccessibilityCrops(), com.skynet.jarvis.vision.LlmVisionModel(llm, prefs),
+        ),
+    )
+
+    /** WS4 (skills, FR-39): a screen goal the model completed, with its verified steps. */
+    var onScreenGoalCompleted: ((goal: String, pkg: String, steps: List<com.skynet.jarvis.os.AgentStepRecord>) -> Unit)?
+        get() = screenAgent.onGoalCompleted
+        set(v) { screenAgent.onGoalCompleted = v }
 
     fun speak(text: String) = speaker.say(text)
 
@@ -84,9 +96,9 @@ class ActionExecutor(
      */
     override suspend fun run(step: Step, ctx: ActionContext): StepOutcome = try {
         val r = when (step) {
-            is Step.Do -> outcome(step.action)?.let { o -> outcomeOf(o, ctx) } ?: StepOutcome.ok(run(step.action, ctx))
+            is Step.Do -> outcome(step.action, ctx)?.let { o -> outcomeOf(o, ctx) } ?: StepOutcome.ok(run(step.action, ctx))
             is Step.Screen -> outcomeOf(screenAgent.exec(step.cmd, step.goal, step.insideApp), ctx)
-            is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done), ctx)
+            is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done, ctx.ask), ctx)
         }
         DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${describe(step)}${r.spoken?.let { " → $it" } ?: ""}")
         r
@@ -116,14 +128,14 @@ class ActionExecutor(
         StepOutcome(o.ok, say(o, ctx), if (o.refused) Failure.REFUSED else Failure.RECOVERABLE)
 
     /** App/device actions report success/failure as an [Outcome]; null for the rest. */
-    private suspend fun outcome(a: Action): Outcome? = when (a) {
+    private suspend fun outcome(a: Action, ac: ActionContext): Outcome? = when (a) {
         is Action.OpenApp -> apps.open(a.name, a.query)
         is Action.Tap -> apps.tap(a.target)
         is Action.TypeText -> apps.type(a.text, a.submit)
         is Action.Scroll -> apps.scroll(a.direction)
         is Action.Media -> apps.media(a.command)
         is Action.SystemCmd -> apps.system(a.command)
-        is Action.ScreenAct -> screenAgent.run(a.goal)
+        is Action.ScreenAct -> screenAgent.run(a.goal, ac.ask)
         else -> null
     }
 
@@ -146,7 +158,7 @@ class ActionExecutor(
             null
         }
         is Action.OpenApp, is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.Media, is Action.SystemCmd,
-        is Action.ScreenAct -> say(outcome(a)!!, ac)
+        is Action.ScreenAct -> say(outcome(a, ac)!!, ac)
         is Action.GestureMode -> gestureMode(a.on, ac)
         is Action.Remember -> {
             val c = memory.saveAlias(a.alias, a.contact)

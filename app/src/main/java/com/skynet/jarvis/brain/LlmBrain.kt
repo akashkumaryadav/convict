@@ -7,6 +7,8 @@ package com.skynet.jarvis.brain
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.util.Log
+import com.google.mediapipe.framework.image.MPImage
+import com.google.mediapipe.tasks.genai.llminference.GraphOptions
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.google.mediapipe.tasks.genai.llminference.ProgressListener
@@ -25,6 +27,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -39,8 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  - Prefix cache: the static rule-compile instructions ([Prompts.COMPILE_STATIC]) are added to a
  *    base session once; each command clones it, so only the short dynamic part is prefilled.
  *    Backends that can't clone (CPU) fall back to a fresh session with the full prompt.
+ *    The screen agent's step instructions get their own cached prefix ([generateCached], FR-37).
  *  - Streaming + early stop: [generateJson] cancels decoding as soon as one complete JSON object
- *    has been produced (greedy, topK = 1).
+ *    has been produced (greedy, topK = 1); [generateCached] stops when the caller's [stop] says so.
  */
 class LlmBrain(
     private val ctx: Context,
@@ -66,7 +71,8 @@ class LlmBrain(
     val isLoaded: Boolean get() = engine != null
 
     private var engine: LlmInference? = null
-    private var base: LlmInferenceSession? = null   // static compile prefix, cloned per command
+    /** Static prompt prefix → a session with it already prefilled, cloned per call (compile; screen agent). */
+    private val bases = HashMap<String, LlmInferenceSession>()
     @Volatile private var prefixCache = true          // turned off if cloning fails or misbehaves
     private val mutex = Mutex()
     private var unloadJob: Job? = null
@@ -101,6 +107,47 @@ class LlmBrain(
                 scheduleUnload()
             }
         }
+    }
+
+    /**
+     * FR-38: load the model with image input (Gemma 3n bundles only; the owner's setting). Takes effect
+     * at the next load; [describeImage] returns null until then.
+     */
+    @Volatile var visionWanted: Boolean = false
+    @Volatile private var visionLoaded = false
+
+    /**
+     * FR-38: a short answer about one small image (an icon crop — never a full screenshot; the caller
+     * enforces that). Greedy; null if vision isn't loaded, on error or after [timeoutMs].
+     */
+    suspend fun describeImage(prompt: String, image: MPImage, timeoutMs: Long = 6_000): String? {
+        if (!available || !visionWanted) return null
+        val t0 = Perf.now()
+        val out = withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val e = runCatching { ensureEngine("vision") }.getOrNull() ?: return@withLock null
+                if (!visionLoaded) return@withLock null
+                runCatching {
+                    val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                        .setTopK(1).setTemperature(0.05f).setRandomSeed(0)
+                        .setGraphOptions(GraphOptions.builder().setEnableVisionModality(true).build())
+                        .build()
+                    LlmInferenceSession.createFromOptions(e, opts).use { s ->
+                        s.addQueryChunk(TURN_START + prompt)
+                        s.addImage(image)
+                        s.addQueryChunk(TURN_END)
+                        val f = s.generateResponseAsync()
+                        try { f.get(timeoutMs, TimeUnit.MILLISECONDS) } catch (t: TimeoutException) {
+                            runCatching { s.cancelGenerateResponseAsync() }
+                            null
+                        }
+                    }
+                }.onFailure { Log.w("Skynet", "LLM vision failed", it) }.getOrNull()
+            }
+        }
+        Perf.span("LLM vision", Perf.now() - t0, backend)
+        scheduleUnload()
+        return out?.trim()
     }
 
     /** Free text (replies, message variations, categories). Normal sampling. */
@@ -141,7 +188,11 @@ class LlmBrain(
                     .onFailure { Log.e("Skynet", "LLM load failed", it) }
                     .getOrNull() ?: return@withLock null
                 val loadWait = Perf.now() - tCall
-                runCatching { streamJson(e, dynamic, prime, maxChars, timeoutMs, loadWait) }
+                runCatching {
+                    stream(e, Prompts.COMPILE_STATIC, dynamic, prime, maxChars, timeoutMs, loadWait, cache = true) {
+                        JsonExtract.firstCompleteObject(it) != null
+                    }
+                }
                     .onFailure {
                         Log.e("Skynet", "LLM compile failed", it)
                         status.compiled(timedOut = false, planned = false, raw = "error: ${it.message ?: it.javaClass.simpleName}")
@@ -154,29 +205,73 @@ class LlmBrain(
         return result
     }
 
+    /**
+     * Greedy generation with a [static] prompt prefix ([cache] = keep it prefilled and clone it per call,
+     * so only [dynamic] is prefilled) — the screen agent's plan / step / replan calls (FR-36, FR-37).
+     * Stops decoding as soon as [stop] holds for the text so far, at [maxChars], or at [timeoutMs].
+     */
+    suspend fun generateCached(
+        static: String,
+        dynamic: String,
+        cache: Boolean,
+        maxChars: Int = 200,
+        timeoutMs: Long = 15_000,
+        stop: (String) -> Boolean,
+    ): JsonResult? {
+        if (!available) return null
+        val tCall = Perf.now()
+        val result = withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val e = runCatching { ensureEngine("agent") }.onFailure { Log.e("Skynet", "LLM load failed", it) }.getOrNull()
+                    ?: return@withLock null
+                runCatching { stream(e, static, dynamic, "", maxChars, timeoutMs, Perf.now() - tCall, cache, stop) }
+                    .onFailure { Log.e("Skynet", "LLM agent call failed", it) }
+                    .getOrNull()
+            }
+        }
+        scheduleUnload()
+        result?.let { Perf.span("LLM agent", Perf.now() - tCall, it.summary()) }
+        return result
+    }
+
     /** Called when cached-prefix output didn't parse: maybe this backend clones badly. */
     fun disablePrefixCache() {
         if (!prefixCache) return
         prefixCache = false
         DebugLog.log("PERF", "LLM prefix cache disabled")
-        scope.launch { mutex.withLock { base?.close(); base = null } }
+        scope.launch { mutex.withLock { closeBases() } }
+    }
+
+    private fun closeBases() {
+        bases.values.forEach { runCatching { it.close() } }
+        bases.clear()
     }
 
     val prefixCacheEnabled: Boolean get() = prefixCache
 
+    /** Must hold [mutex]. The prefilled [static] prefix session, created on first use. */
+    private fun base(e: LlmInference, static: String): LlmInferenceSession? {
+        if (!prefixCache) return null
+        bases[static]?.let { return it }
+        return runCatching {
+            LlmInferenceSession.createFromOptions(e, jsonOptions()).apply { addQueryChunk(TURN_START + static + "\n") }
+        }.onFailure { Log.w("Skynet", "prefix session failed", it) }.getOrNull()?.also { bases[static] = it }
+    }
+
     /** Must hold [mutex]. */
-    private suspend fun streamJson(
-        e: LlmInference, dynamic: String, prime: String, maxChars: Int, timeoutMs: Long, loadWait: Long,
+    private suspend fun stream(
+        e: LlmInference, static: String, dynamic: String, prime: String, maxChars: Int, timeoutMs: Long, loadWait: Long,
+        cache: Boolean, done: (String) -> Boolean,
     ): JsonResult {
-        val cloned = if (prefixCache) base?.let { b -> runCatching { b.cloneSession() }.onFailure {
+        val cloned = if (cache) base(e, static)?.let { b -> runCatching { b.cloneSession() }.onFailure {
             Log.w("Skynet", "session clone unsupported on $backend", it)
             prefixCache = false
-            b.close(); base = null
+            closeBases()
         }.getOrNull() } else null
         val session = cloned ?: LlmInferenceSession.createFromOptions(e, jsonOptions())
         val tail = dynamic + TURN_END + prime
         try {
-            session.addQueryChunk(if (cloned != null) tail else TURN_START + Prompts.COMPILE_STATIC + "\n" + tail)
+            session.addQueryChunk(if (cloned != null) tail else TURN_START + static + "\n" + tail)
         } catch (t: Throwable) {
             runCatching { session.close() }
             throw t
@@ -191,9 +286,7 @@ class LlmBrain(
             synchronized(acc) {
                 if (firstTokenAt == 0L) firstTokenAt = Perf.now()
                 if (!partial.isNullOrEmpty() && !stop.isCompleted) acc.append(partial)
-                if (!stop.isCompleted &&
-                    (JsonExtract.firstCompleteObject(acc.toString()) != null || acc.length > maxChars)
-                ) stop.complete(true)
+                if (!stop.isCompleted && (acc.length > maxChars || done(acc.toString()))) stop.complete(true)
             }
             if (done) {
                 stop.complete(false)
@@ -232,32 +325,32 @@ class LlmBrain(
         engine?.let { return it }
         status.loading()
         val t0 = Perf.now()
-        fun options(b: LlmInference.Backend) = LlmInference.LlmInferenceOptions.builder()
+        val images = visionWanted
+        fun options(b: LlmInference.Backend, img: Boolean) = LlmInference.LlmInferenceOptions.builder()
             .setModelPath(modelFile.absolutePath)
             .setMaxTokens(MAX_TOKENS)
             .setMaxTopK(TEXT_TOP_K)
             .setPreferredBackend(b)
+            .apply { if (img) setMaxNumImages(1) } // FR-38: Gemma 3n's vision encoder, only when asked for
             .build()
-        val e = runCatching { LlmInference.createFromOptions(ctx, options(LlmInference.Backend.GPU)).also { backend = "GPU" } }
+        fun load(img: Boolean) = runCatching { LlmInference.createFromOptions(ctx, options(LlmInference.Backend.GPU, img)).also { backend = "GPU" } }
             .recoverCatching { gpuError ->
                 Log.w("Skynet", "LLM GPU backend unavailable, using CPU", gpuError)
                 DebugLog.log("PERF", "LLM GPU failed (${gpuError.message?.take(80)}) → CPU")
-                LlmInference.createFromOptions(ctx, options(LlmInference.Backend.CPU)).also { backend = "CPU" }
+                LlmInference.createFromOptions(ctx, options(LlmInference.Backend.CPU, img)).also { backend = "CPU" }
             }
+        // A model that can't take images still loads (vision just stays off).
+        var withImages = images
+        val e = load(images).recoverCatching { if (images) { withImages = false; DebugLog.log("PERF", "LLM vision load failed → text only"); load(false).getOrThrow() } else throw it }
             .onFailure { status.loadFailed(it.message ?: it.javaClass.simpleName) }
             .getOrThrow()
+        visionLoaded = withImages
         engine = e
         modelHandle.acquire { scope.launch { unload() } }
         status.loaded()
         // The first session fixes the engine's max top-K: create a top-K 40 one first.
         runCatching { LlmInferenceSession.createFromOptions(e, textOptions()).close() }
-        if (prefixCache) {
-            base = runCatching {
-                LlmInferenceSession.createFromOptions(e, jsonOptions()).apply {
-                    addQueryChunk(TURN_START + Prompts.COMPILE_STATIC + "\n")
-                }
-            }.onFailure { Log.w("Skynet", "prefix session failed", it) }.getOrNull()
-        }
+        base(e, Prompts.COMPILE_STATIC) // the agent's prefix is prefilled on its first use
         DebugLog.log("PERF", "LLM loaded on $backend in ${Perf.now() - t0}ms ($why)")
         return e
     }
@@ -269,12 +362,12 @@ class LlmBrain(
     }
 
     private fun releaseLocked() {
-        runCatching { base?.close() }
-        base = null
+        closeBases()
         runCatching { engine?.close() }
         if (engine != null) DebugLog.log("PERF", "LLM unloaded")
         engine = null
         modelHandle.release()
+        visionLoaded = false
         backend = "not loaded"
     }
 

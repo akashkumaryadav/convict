@@ -70,6 +70,16 @@ class Prefs(context: Context) {
         get() = sp.getString("llm_name", "")!!
         set(v) = sp.edit().putString("llm_name", v).apply()
 
+    /** FR-35: screens a screen task looks at before asking "Keep going?" (4–20). */
+    var agentScreenBudget: Int
+        get() = sp.getInt("agent_screen_budget", 8).coerceIn(4, 20)
+        set(v) = sp.edit().putInt("agent_screen_budget", v.coerceIn(4, 20)).apply()
+
+    /** FR-38: describe unlabelled icons from a crop with the vision model (Gemma 3n only). Off by default. */
+    var agentVision: Boolean
+        get() = sp.getBoolean("agent_vision", false)
+        set(v) = sp.edit().putBoolean("agent_vision", v).apply()
+
     // ── Battery / power engine (context/) ──
 
     /** Wake word mode: SMART (default), ALWAYS, SCREEN_ON. See context.PowerPolicy. */
