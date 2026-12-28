@@ -21,6 +21,8 @@ interface SkillFeedback {
     fun succeeded(skillId: String)
     /** Step [step] (0-based) didn't work: [why] becomes a lesson; the model takes over from there. */
     fun failed(skillId: String, goal: String, step: Int, why: String?)
+    /** The skill's stored lessons (oldest first), for the model that takes over after a mismatch. */
+    fun lessons(skillId: String): List<String> = emptyList()
 
     companion object {
         val NONE = object : SkillFeedback {

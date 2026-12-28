@@ -23,8 +23,11 @@ sealed interface Step {
      */
     data class Skill(val step: SkillStep, val goal: String, val skillId: String, val index: Int) : Step
 
-    /** The grammar's steps stopped short: the on-device model finishes [goal] from the live screen. */
-    data class ModelGoal(val goal: String, val done: List<String>) : Step
+    /**
+     * The grammar's steps stopped short: the on-device model finishes [goal] from the live screen.
+     * [lessons] = what a skill replay learned before (Reflexion), most recent last; they go into its prompt.
+     */
+    data class ModelGoal(val goal: String, val done: List<String>, val lessons: List<String> = emptyList()) : Step
 }
 
 /** A step with everything the loop needs to run, check and explain it (FR-01). */

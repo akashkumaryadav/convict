@@ -86,6 +86,10 @@ object AgentProtocol {
 
     fun planDynamic(goal: String, pkg: String): String = "Task: $goal\nApp in front: $pkg\n"
 
+    /** A skill's stored lessons as one "Lesson:" line: most recent first, the last two at most; null if none. */
+    fun lessonLine(lessons: List<String>): String? =
+        lessons.filter { it.isNotBlank() }.takeLast(2).reversed().joinToString(" · ").ifBlank { null }
+
     fun replanDynamic(goal: String, subgoal: String, lesson: String): String =
         "Task: $goal\nStep: ${Untrusted.inline(subgoal, PlanParser.MAX_STEP_CHARS)}\nWhat happened: ${Untrusted.inline(lesson, 100)}\n"
 

@@ -178,6 +178,23 @@ class StepAsideTest {
         assertEquals(polls, port.polls) // nothing runs afterwards
     }
 
+    @Test fun theLedgerCountsEveryPollAndStopsWithThePoller() = runBlocking {
+        val ledger = com.skynet.jarvis.core.PowerLedger(clock = { clock.t })
+        res.observer = ledger
+        fun row() = ledger.last24h().first { it.feature == com.skynet.jarvis.core.PowerFeature.BANKING_POLLER }
+        assertTrue("nothing before banking mode is used", ledger.idle())
+        val s = aside()
+        port.events += at(200, bhim)
+        s.stepAside(bhim)
+        s.awaitWatch()
+        assertEquals(port.polls, row().polls)
+        assertEquals(1, row().starts)
+        val after = row()
+        clock.t += 10 * 60_000
+        assertEquals("no polls and no active time once the poll ended", after, row())
+        assertTrue(after.activeMs <= StepAside.Config().maxAsideMs + 2_000)
+    }
+
     @Test fun permissionDialogsAndOneBlipDoNotCountAsLeaving() = runBlocking {
         val s = aside()
         port.events += at(200, bhim)

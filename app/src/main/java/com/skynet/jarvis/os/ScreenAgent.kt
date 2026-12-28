@@ -52,7 +52,7 @@ class ScreenAgent(
      * The model finishes [goal]; [done] = steps already completed (for its prompt). [ask] speaks a
      * question and listens (voice commands); without it, "Keep going?" waits on the card.
      */
-    suspend fun finish(goal: String, done: List<String>, ask: (suspend (String) -> String?)? = null): Outcome {
+    suspend fun finish(goal: String, done: List<String>, ask: (suspend (String) -> String?)? = null, lessons: List<String> = emptyList()): Outcome {
         DebugLog.log("SCREEN", "goal: $goal${if (done.isEmpty()) "" else " (after ${done.joinToString(", ")})"}")
         Audit.record(Category.ACCESSIBILITY, "Started a screen task", goal.take(80), dedupeMs = 0)
         if (!llm.available || !Screen.available) {
@@ -60,7 +60,7 @@ class ScreenAgent(
         }
         val loop = AgentLoop(AndroidScreen(), LlmModel(), CardUi(goal, ask), Verifier(probe, Clock.System), budget, describer)
         loop.onGoalCompleted = onGoalCompleted
-        val r = loop.run(goal, done)
+        val r = loop.run(goal, done, lessons)
         DebugLog.log("SCREEN", "goal ${if (r.outcome.ok) "done" else "ended"}: ${r.screens} screens, ${r.modelCalls} model calls, ${r.steps.size} verified steps")
         return r.outcome
     }

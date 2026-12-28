@@ -56,6 +56,16 @@ class SkillLibraryTest {
         assertEquals(0, fixed.failStreak)
     }
 
+    @Test fun storedLessonsAreHandedToTheModelFallback() {
+        lib.onGoalCompleted("show my watch later list", yt, listOf(SkillSteps.tap(library, snap), SkillSteps.tap(later, snap)))
+        val id = store.all().single().id
+        assertTrue(lib.lessons(id).isEmpty())
+        lib.failed(id, "show my watch later list", 1, "I couldn't find “Library” on the screen.")
+        assertEquals(1, lib.lessons(id).size)
+        assertTrue(lib.lessons(id).single().startsWith("Step 2 (Tap Library): "))
+        assertTrue(lib.lessons("no-such-skill").isEmpty())
+    }
+
     @Test fun aRepairKeepsTheSlots() {
         val field = UiNode(3, hint = "Search YouTube", viewId = "search_edit_text", cls = "EditText", editable = true)
         val icon = UiNode(4, desc = "Search", viewId = "menu_search", cls = "ImageButton", clickable = true)

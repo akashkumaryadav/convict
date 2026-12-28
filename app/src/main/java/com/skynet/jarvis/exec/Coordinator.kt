@@ -477,7 +477,8 @@ class Coordinator(
             tracker.step(i, StepState.FAILED, a.spoken)
             mine.filter { it > i }.forEach { tracker.step(it, StepState.SKIPPED) }
             trace(TraceEvent(req.id, req.source, "model_finishes", i, s.label, s.risk, outcome = "${if (s.step is Step.Skill) "skill" else "grammar"} step failed (${a.spoken}); the model finishes \"$goal\""))
-            val m = safeRun(Step.ModelGoal(goal, done))
+            val lessons = (s.step as? Step.Skill)?.let { k -> runCatching { skillFeedback.lessons(k.skillId) }.getOrNull() }.orEmpty()
+            val m = safeRun(Step.ModelGoal(goal, done, lessons))
             stepReceipts[i] = a.receipt(s).copy(status = if (m.ok) StepStatus.SKIPPED else StepStatus.FAILED,
                 observed = (a.observed ?: a.spoken ?: "failed") + if (m.ok) "; the model finished it" else "")
             if (!m.ok) return Rescue.Failed(Attempt(false, m.spoken ?: a.spoken, m.failure))

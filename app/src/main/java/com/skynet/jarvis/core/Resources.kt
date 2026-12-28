@@ -59,6 +59,19 @@ open class ResourceRegistry(
 
     private class Entry(val handle: Handle, val onRelease: () -> Unit)
 
+    /**
+     * FR-43: told about every hold and every poll, so battery accounting ([PowerLedger]) derives from this
+     * one registry instead of calls sprinkled through every feature. Called outside the lock; must be cheap.
+     */
+    interface Observer {
+        fun onAcquire(h: Handle) {}
+        fun onRelease(h: Handle, at: Long) {}
+        /** A holder woke up to poll or check something ([Slot.tick]). */
+        fun onTick(kind: ResKind, owner: String) {}
+    }
+
+    @Volatile var observer: Observer? = null
+
     private val lock = Any()
     private val entries = LinkedHashMap<Long, Entry>()
     private val reported = HashSet<Long>()
@@ -76,19 +89,31 @@ open class ResourceRegistry(
         budgetMs: Long? = kind.budgetMs,
         sticky: Boolean = false,
         onRelease: () -> Unit = {},
-    ): Long = synchronized(lock) {
-        val token = nextToken++
-        entries[token] = Entry(Handle(token, kind, owner, clock(), task, budgetMs, sticky), onRelease)
-        publish()
-        token
+    ): Long {
+        val h = synchronized(lock) {
+            val token = nextToken++
+            val h = Handle(token, kind, owner, clock(), task, budgetMs, sticky)
+            entries[token] = Entry(h, onRelease)
+            publish()
+            h
+        }
+        observer?.onAcquire(h)
+        return h.token
     }
 
     /** The holder closed it itself. Its callback is not called. Safe to call twice. */
-    fun release(token: Long): Boolean = synchronized(lock) {
-        val removed = entries.remove(token) != null
-        if (removed) { reported -= token; publish() }
-        removed
+    fun release(token: Long): Boolean {
+        val removed = synchronized(lock) {
+            val e = entries.remove(token)
+            if (e != null) { reported -= token; publish() }
+            e
+        } ?: return false
+        observer?.onRelease(removed.handle, clock())
+        return true
     }
+
+    /** A holder polled / woke up once (counted per feature in Debug → Battery). */
+    fun tick(kind: ResKind, owner: String) { observer?.onTick(kind, owner) }
 
     fun isHeld(token: Long): Boolean = synchronized(lock) { token in entries }
 
@@ -151,6 +176,9 @@ open class ResourceRegistry(
             token?.let(reg::release)
             token = null
         }
+
+        /** One poll / wake-up by this holder (FR-43). */
+        fun tick() = reg.tick(kind, owner)
     }
 
     private fun forceRelease(reason: String, which: (Handle) -> Boolean): List<Handle> {
@@ -160,6 +188,8 @@ open class ResourceRegistry(
             if (pick.isNotEmpty()) publish()
             pick
         }
+        val at = clock()
+        taken.forEach { e -> observer?.onRelease(e.handle, at) }
         taken.forEach { e ->
             runCatching { e.onRelease() }
                 .onFailure { log("release ${describe(e.handle)} failed ($reason): ${it.message}") }

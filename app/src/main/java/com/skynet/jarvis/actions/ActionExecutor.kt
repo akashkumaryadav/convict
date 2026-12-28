@@ -101,7 +101,7 @@ class ActionExecutor(
             is Step.Do -> outcome(step.action, ctx)?.let { o -> outcomeOf(o, ctx) } ?: StepOutcome.ok(run(step.action, ctx))
             is Step.Screen -> outcomeOf(screenAgent.exec(step.cmd, step.goal, step.insideApp), ctx)
             is Step.Skill -> outcomeOf(skillRunner.run(step), ctx)
-            is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done, ctx.ask), ctx)
+            is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done, ctx.ask, step.lessons), ctx)
         }
         DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${describe(step)}${r.spoken?.let { " → $it" } ?: ""}")
         r

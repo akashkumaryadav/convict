@@ -119,6 +119,25 @@ class ScreenAgentLoopTest {
         assertEquals(3, recent.size)
     }
 
+    @Test fun aSkillsLessonsGoIntoTheFirstStepPrompt() = runBlocking {
+        val replies = ArrayDeque(listOf("TAP 2", "DONE"))
+        val screen = FakeScreen(page(0)) { _, op, _ -> if (op is AgentOp.Tap) page(1) else null }
+        val model = FakeModel { replies.removeFirst() }
+        loop(screen, model, FakeUi()).run("search lofi", done = listOf("open YouTube"),
+            lessons = listOf("Step 1 (Tap Library): old tab", "Step 2 (Tap Search): didn't match the screen"))
+        val first = model.stepPrompts.first()
+        val line = first.lineSequence().single { it.startsWith("Lesson: ") }
+        assertTrue(line, line.contains("Step 2 (Tap Search): didn't match the screen"))
+        assertTrue("the most recent lesson comes first", line.indexOf("Step 2") < line.indexOf("Step 1").let { if (it < 0) Int.MAX_VALUE else it })
+        assertFalse("a lesson is cleared once a step works", model.stepPrompts[1].contains("Lesson:"))
+    }
+
+    @Test fun noLessonsNoLessonLine() = runBlocking {
+        val model = FakeModel { "DONE" }
+        loop(FakeScreen(page(0)) { _, _, _ -> null }, model, FakeUi()).run("search lofi")
+        assertFalse(model.stepPrompts.first().contains("Lesson:"))
+    }
+
     @Test fun noChangeAddsReflectionAndReplansOncePerSubgoal() = runBlocking {
         val model = FakeModel { "TAP 1" }        // "Page 0" does nothing
         val screen = FakeScreen(page(0)) { _, _, _ -> null }

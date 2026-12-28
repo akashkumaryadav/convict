@@ -82,6 +82,7 @@ class PlannerSkillTest {
         val events = mutableListOf<String>()
         override fun succeeded(skillId: String) { events += "ok $skillId" }
         override fun failed(skillId: String, goal: String, step: Int, why: String?) { events += "fail $skillId@$step: $why" }
+        override fun lessons(skillId: String): List<String> = listOf("Step 3 (Tap Search): $skillId moved its search icon")
     }
     private val c = Coordinator(
         executor = exec, probe = probe, tracker = TaskTracker(), clock = FakeClock(),
@@ -108,6 +109,21 @@ class PlannerSkillTest {
         assertEquals("the model continues from the step that failed", listOf("open YouTube", "tap “Search”"), model.done)
         assertFalse("steps after the mismatch are not replayed", exec.ran.any { it is Step.Skill && it.index == 3 })
         assertEquals(listOf("fail yt-search@2: I couldn't find the search box."), feedback.events)
+    }
+
+    @Test fun theSkillsLessonsGoToTheModelThatFinishesIt() {
+        exec.canFinishWithModel = true
+        exec.script = { s, _ -> if (s is Step.Skill && s.index == 2) StepOutcome(false, "I couldn't find the search box.") else null }
+        run("search lofi on youtube")
+        val model = exec.ran.last() as Step.ModelGoal
+        assertEquals(listOf("Step 3 (Tap Search): yt-search moved its search icon"), model.lessons)
+    }
+
+    @Test fun aGrammarFallbackCarriesNoLessons() {
+        exec.canFinishWithModel = true
+        exec.script = { s, _ -> if (s is Step.Screen) StepOutcome(false, "Not found.") else null }
+        run("in youtube search lofi and tap the first video")
+        (exec.ran.lastOrNull() as? Step.ModelGoal)?.let { assertTrue(it.lessons.isEmpty()) }
     }
 
     @Test fun aMismatchWithoutTheModelFailsAndIsRecorded() {

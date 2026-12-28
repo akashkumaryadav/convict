@@ -198,6 +198,7 @@ class StepAside(
         while (clock.now() - asideAt < config.maxAsideMs) {
             clock.sleep(config.pollMs)
             if (state != State.ASIDE) return
+            slot.tick() // FR-43: one poll, counted per feature in Debug → Battery
             val events = port.usageEvents(asideAt - config.lookbackMs) ?: run { notifyOnce(); return }
             when (val v = UsageDecider.verdict(events, protection, asideAt, clock.now())) {
                 UsageDecider.Verdict.Left -> if (++lefts >= config.leftPolls) { comeBack("${label()} left the screen"); return }

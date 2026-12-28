@@ -89,9 +89,11 @@ class AgentLoop(
     /** WS4 hook: a goal finished with verified steps (only on success, never on failure / refusal / stop). */
     @Volatile var onGoalCompleted: ((goal: String, pkg: String, steps: List<AgentStepRecord>) -> Unit)? = null
 
-    suspend fun run(goal: String, done: List<String> = emptyList()): AgentResult = Run(goal, done).go()
+    /** [lessons]: a skill replay's stored lessons (oldest first); they open the first step prompt's "Lesson:" line. */
+    suspend fun run(goal: String, done: List<String> = emptyList(), lessons: List<String> = emptyList()): AgentResult =
+        Run(goal, done, lessons).go()
 
-    private inner class Run(val goal: String, done: List<String>) {
+    private inner class Run(val goal: String, done: List<String>, lessons: List<String>) {
         val per = budget().coerceIn(MIN_BUDGET, MAX_BUDGET)
         var allowance = per
         var screens = 0
@@ -99,7 +101,7 @@ class AgentLoop(
         var backs = 0
         var stalls = 0
         var current = 0
-        var lesson: String? = null
+        var lesson: String? = AgentProtocol.lessonLine(lessons)
         var plan: MutableList<String> = mutableListOf()
         lateinit var replanned: BooleanArray
         val recent = ArrayDeque<String>().apply { done.takeLast(3).forEach { addLast(it) } }

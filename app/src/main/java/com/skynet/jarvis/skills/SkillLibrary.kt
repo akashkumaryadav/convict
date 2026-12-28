@@ -38,6 +38,8 @@ class SkillLibrary(
         if (repair?.skillId == skillId) repair = null
     }
 
+    override fun lessons(skillId: String): List<String> = store.get(skillId)?.lessons.orEmpty()
+
     override fun failed(skillId: String, goal: String, step: Int, why: String?) {
         val s = store.get(skillId) ?: return
         // The step as stored (slots as {q}), without quotes so the lesson scrubber keeps the element's name.
