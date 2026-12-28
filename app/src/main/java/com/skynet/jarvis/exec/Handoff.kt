@@ -40,6 +40,18 @@ sealed interface Handoff {
             else "Skynet को ${permission.substringAfterLast('.').lowercase().replace('_', ' ')} की अनुमति चाहिए। Settings में दें।"
     }
 
+    /** FR-27: a banking / UPI app is in front or targeted. Skynet never reads, taps or types inside it. */
+    data class ProtectedApp(val app: String) : Handoff {
+        override val en get() = "$app is a protected app: Skynet steps aside while it's open. Do this part yourself."
+        override val hi get() = "$app एक सुरक्षित ऐप है: जब यह खुला हो, Skynet हट जाता है। यह हिस्सा आप खुद करें।"
+    }
+
+    /** FR-30: a password, OTP or PIN field. Skynet never types into it or reads it. */
+    data object SecretField : Handoff {
+        override val en = "That's a password, OTP or PIN field. Please type it yourself."
+        override val hi = "यह पासवर्ड, OTP या पिन की जगह है। इसे आप खुद लिखें।"
+    }
+
     companion object {
         /** Not a runtime permission: Skynet's accessibility service. */
         const val ACCESSIBILITY = "accessibility"

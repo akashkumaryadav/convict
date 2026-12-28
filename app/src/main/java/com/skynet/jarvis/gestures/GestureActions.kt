@@ -64,7 +64,11 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
         val plan = plan(g, pkg)
         val name = if (g is Gesture.Custom) "Recorded “${g.name}”" else g.kind?.label ?: "Armed"
         DebugLog.log("GESTURE", "$name in $pkg → ${plan.description}${plan.scope?.let { " [${it.name.lowercase()}]" } ?: ""}")
-        if (plan.drivesOtherApp && JarvisAccessibilityService.instance == null) {
+        val screenTarget = plan.drivesOtherApp || plan.target?.type?.let { it.screen && it != TargetType.COMMAND } == true
+        if (screenTarget && JarvisAccessibilityService.instance == null && com.skynet.jarvis.safety.BankingMode.holdingOff) {
+            // FR-28: stepped aside for a banking app. Say why once; voice keeps working for non-screen commands.
+            com.skynet.jarvis.safety.BankingMode.takePauseNotice()?.let(::toast)
+        } else if (plan.drivesOtherApp && JarvisAccessibilityService.instance == null) {
             val a11y = com.skynet.jarvis.actions.A11y
             if (a11y.canSelfHeal(ctx)) a11y.selfHeal(ctx)
             val now = System.currentTimeMillis()

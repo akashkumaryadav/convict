@@ -114,6 +114,8 @@ class DeviceControl(private val ctx: Context) {
 
     /** Starts an activity; the accessibility service context is exempt from background-start limits. */
     fun launch(intent: Intent) {
+        // FR-28: a protected (banking / UPI) app: accessibility goes off first, then it opens.
+        if (com.skynet.jarvis.safety.BankingMode.launchIfProtected(intent)) return
         val launcher: Context = JarvisAccessibilityService.instance ?: ctx
         launcher.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }

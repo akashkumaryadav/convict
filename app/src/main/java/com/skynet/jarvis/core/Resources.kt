@@ -20,6 +20,8 @@ enum class ResKind(val budgetMs: Long?) {
     WAKE_LOCK(60_000L),
     LOCATION(2 * 60_000L),
     SENSOR(null),
+    /** A short-lived watcher that polls the system (banking mode's usage-events poll, ≤1 Hz, ≤30 min). */
+    POLLER(31 * 60_000L),
 }
 
 /**

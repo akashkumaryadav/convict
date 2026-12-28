@@ -18,13 +18,18 @@ class FakeProbe : DeviceProbe {
     override var a11yOn = true
     override var locked = false
     var fg: String? = "com.android.launcher"
-    var packages = mutableMapOf("youtube" to "com.google.android.youtube", "whatsapp" to "com.whatsapp", "amazon" to "in.amazon")
+    var packages = mutableMapOf("youtube" to "com.google.android.youtube", "whatsapp" to "com.whatsapp", "amazon" to "in.amazon",
+        "bhim" to "in.org.npci.upiapp")
     var vol: DeviceProbe.Volume? = DeviceProbe.Volume(5, 15)
     var text: String? = "Home"
     var hash: Int? = 1
     var focused: String? = null
     var denied = mutableSetOf<String>()
     var candidates = mutableMapOf<String, List<String>>()
+    /** FR-30: the field typing would go into is a password / OTP / PIN field. */
+    var secretTyping = false
+    /** FR-30: tap targets that land on a password / OTP / PIN field. */
+    var secretTaps = mutableSetOf<String>()
     var reads = 0
     var onRead: (FakeProbe, Int) -> Unit = { _, _ -> }
 
@@ -37,4 +42,6 @@ class FakeProbe : DeviceProbe {
     override fun focusedText(): String? { tick(); return focused }
     override fun hasPermission(permission: String) = permission !in denied
     override fun tapCandidates(target: String): List<String> = candidates[target] ?: emptyList()
+    override fun typingIntoSecret(): Boolean = secretTyping
+    override fun tapHitsSecret(target: String): Boolean = target in secretTaps
 }

@@ -25,6 +25,8 @@ object Notifications {
     const val CH_TASK = "task"
     /** Full-screen-intent fallback that opens the lock-screen panel. */
     const val ID_LOCK_LAUNCH = 4
+    /** Banking mode: "Skynet paused for BHIM · Turn back on" (safety/BankingMode). One at a time. */
+    const val ID_BANKING = 5
     private val nextId = AtomicInteger(100)
 
     fun createChannels(ctx: Context) {
@@ -97,6 +99,37 @@ object Notifications {
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .addAction(Notification.Action.Builder(null, buttonLabel, pi).build())
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    /**
+     * FR-29: Skynet's accessibility is off for a protected app and won't come back by itself. With the adb
+     * grant the button turns it back on; without, it opens Accessibility settings. Quiet (status channel).
+     */
+    fun bankingPaused(ctx: Context, app: String, canReEnable: Boolean) {
+        val pi = if (canReEnable) PendingIntent.getBroadcast(
+            ctx, ID_BANKING,
+            Intent(ctx, NotificationActionReceiver::class.java).putExtra(NotificationActionReceiver.EXTRA_A11Y_RETURN, true)
+                .putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, ID_BANKING),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        ) else PendingIntent.getActivity(
+            ctx, ID_BANKING,
+            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = "Skynet turned its accessibility off so $app runs normally. " +
+            if (canReEnable) "Tap to turn it back on." else "When you're done, turn Skynet back on in Accessibility."
+        ctx.getSystemService(NotificationManager::class.java).notify(
+            ID_BANKING,
+            Notification.Builder(ctx, CH_STATUS)
+                .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+                .setContentTitle("Skynet paused for $app")
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .addAction(Notification.Action.Builder(null, "Turn back on", pi).build())
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()

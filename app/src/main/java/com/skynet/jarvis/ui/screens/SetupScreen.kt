@@ -53,6 +53,7 @@ import java.util.Locale
 
 class SetupScreen(host: MainActivity) : Screen(host) {
     private lateinit var checklist: LinearLayout
+    private var renderBanking: () -> Unit = {}
 
     override fun build(root: LinearLayout): Unit = with(root) {
         label("Setup")
@@ -66,6 +67,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         }
         renderChecklist()
 
+        bankingCard(root)
         modelsCard(root)
         voiceCard(root)
         peopleCard(root)
@@ -83,7 +85,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         aboutCard(root)
     }
 
-    override fun onShown() { if (::checklist.isInitialized) renderChecklist(); g.models.refresh() }
+    override fun onShown() { if (::checklist.isInitialized) renderChecklist(); renderBanking(); g.models.refresh() }
 
     private fun renderChecklist(): Unit = with(checklist) {
         removeAllViews()
@@ -315,6 +317,62 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             g.prefs.preferredAddress = address.text.toString()
             address.setText(""); address.hint = g.prefs.preferredAddress.ifBlank { "Optional — e.g. Akash, boss" }
             host.toast(if (g.prefs.preferredAddress.isBlank()) "Okay, no name" else "Okay, ${g.prefs.preferredAddress} — now and then")
+        }
+    }
+
+    /**
+     * FR-27…29 · Banking mode: the apps Skynet steps aside for (accessibility off while they're open),
+     * one-tap suggestions for installed UPI / bank apps (never added on their own), and what it needs
+     * to come back by itself.
+     */
+    private fun bankingCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
+        label("Banking mode")
+        muted("BHIM and many bank apps refuse to run while an accessibility service from outside the Play Store is on. " +
+            "While one of these apps is open, Skynet really turns its accessibility off (nothing is hidden from the app), " +
+            "then turns it back on when you leave. It never reads, taps or types inside them.", 10)
+        val list = column()
+        val needs = column()
+        text("Suggestions", 14f, Neo.TEXT, Neo.medium)
+        val sugg = column()
+        var installed: List<com.skynet.jarvis.safety.AppInfo> = emptyList()
+        val apps = com.skynet.jarvis.safety.ProtectedApps
+        val mode = com.skynet.jarvis.safety.BankingMode
+
+        fun render() {
+            list.removeAllViews()
+            apps.all().forEach { a ->
+                list.actionRow(true, apps.label(a.pkg), a.pkg, "Remove") {
+                    apps.remove(a.pkg); Audit.record(Category.ACCESSIBILITY, "Banking mode: removed ${apps.label(a.pkg)}", dedupeMs = 0); render()
+                }
+            }
+            if (apps.all().isEmpty()) list.muted("No protected apps. Skynet keeps accessibility on everywhere.")
+
+            needs.removeAllViews()
+            val usage = mode.hasUsageAccess(host)
+            val grant = com.skynet.jarvis.actions.A11y.canSelfHeal(host)
+            needs.actionRow(usage, "Usage access", if (usage) "Knows when the app leaves the screen" else "Lets Skynet notice when you leave the app", if (usage) "Open" else "Grant") {
+                host.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+            needs.muted(when {
+                usage && grant -> "Comes back on by itself about 2 seconds after you leave. Checks once a second, only while paused, for at most 30 minutes."
+                grant -> "Without usage access you get a “Turn back on” notification instead."
+                else -> "Without the one-time adb grant (Permissions above) you get a notification; turning it back on takes one tap in Accessibility."
+            }, 10)
+
+            sugg.removeAllViews()
+            val offer = apps.suggestions(installed, host.packageName)
+            if (offer.isEmpty()) sugg.muted(if (installed.isEmpty()) "Looking for UPI and bank apps…" else "No other UPI or bank apps found.", 0)
+            offer.forEach { a ->
+                sugg.actionRow(null, a.label, a.pkg, "Add") {
+                    apps.add(a.pkg, a.label); Audit.record(Category.ACCESSIBILITY, "Banking mode: added ${a.label}", dedupeMs = 0); render()
+                }
+            }
+        }
+        renderBanking = ::render
+        render()
+        scope.launch {
+            installed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { mode.installedApps(host) }
+            render()
         }
     }
 

@@ -14,6 +14,7 @@ import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.safety.SecretFields
 import kotlinx.coroutines.delay
 
 /**
@@ -26,6 +27,15 @@ object Screen {
     }
 
     class Unavailable : IllegalStateException("Accessibility is off. Turn on Skynet in Settings → Accessibility.")
+
+    /** FR-30: an attempt to type or tap into a password / OTP / PIN field. The step hands off to the user. */
+    class SecretFieldRefused : IllegalStateException("That's a password, OTP or PIN field.")
+
+    private fun refuseSecret(c: Capture, n: UiNode) {
+        if (!n.secret) return
+        Audit.record(Category.ACCESSIBILITY, "Refused to use a password / OTP / PIN field", c.snap.pkg, dedupeMs = 0)
+        throw SecretFieldRefused()
+    }
 
     fun service(): JarvisAccessibilityService = JarvisAccessibilityService.instance ?: throw Unavailable()
 
@@ -46,20 +56,24 @@ object Screen {
             val (n, underClickable) = stack.removeLast()
             visited++
             if (!n.isVisibleToUser) continue
-            val text = n.text?.toString()?.trim().orEmpty()
             val desc = n.contentDescription?.toString()?.trim().orEmpty()
             val hint = n.hintText?.toString()?.trim().orEmpty()
+            val viewId = n.viewIdResourceName?.substringAfter(":id/").orEmpty()
+            // FR-30: a password / OTP / PIN field's contents never leave this function.
+            val secret = SecretFields.isSecret(n.isPassword, n.isEditable, hint, viewId, desc)
+            val text = n.text?.toString()?.trim().orEmpty().let { if (secret) SecretFields.mask(it) else it }
             val clickable = n.isClickable && n.isEnabled
             if (clickable || n.isEditable || n.isScrollable || text.isNotEmpty() || desc.isNotEmpty()) {
                 n.getBoundsInScreen(r)
                 nodes += UiNode(
                     i = nodes.size, text = text.take(120), desc = desc.take(120), hint = hint.take(60),
-                    viewId = n.viewIdResourceName?.substringAfter(":id/").orEmpty(),
+                    viewId = viewId,
                     cls = n.className?.toString()?.substringAfterLast('.').orEmpty(),
                     l = r.left, t = r.top, r = r.right, b = r.bottom,
                     clickable = clickable, editable = n.isEditable, scrollable = n.isScrollable,
                     focused = n.isFocused, selected = n.isSelected || n.isChecked,
                     underClickable = underClickable && !clickable,
+                    secret = secret,
                 )
                 infos += n
             }
@@ -124,6 +138,7 @@ object Screen {
 
     /** Click via the accessibility action (node or clickable ancestor), else a synthetic tap at its centre. */
     fun click(c: Capture, n: UiNode): Boolean {
+        refuseSecret(c, n)
         val svc = service()
         val ok = svc.click(c.info(n)) || (n.area > 0 && svc.tapAt((n.l + n.r) / 2f, (n.t + n.b) / 2f))
         Audit.record(Category.ACCESSIBILITY, "Tapped \"${n.label.ifBlank { n.viewId }.take(40)}\"", c.snap.pkg, dedupeMs = 0)
@@ -133,6 +148,7 @@ object Screen {
 
     /** Puts [text] into an editable node (focus, then ACTION_SET_TEXT). */
     fun setText(c: Capture, n: UiNode, text: String): Boolean {
+        refuseSecret(c, n)
         val info = c.info(n)
         info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         if (!info.isFocused) info.performAction(AccessibilityNodeInfo.ACTION_CLICK)

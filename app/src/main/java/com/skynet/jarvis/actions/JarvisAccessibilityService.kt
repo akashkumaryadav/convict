@@ -15,6 +15,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.skynet.jarvis.agent.TaskOverlay
+import com.skynet.jarvis.safety.BankingMode
+import com.skynet.jarvis.safety.ProtectedApps
 import kotlinx.coroutines.delay
 
 /**
@@ -33,6 +35,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         rootInActiveWindow?.packageName?.toString()?.let { if (!isOverlayPackage(it)) foregroundPackage = it }
         com.skynet.jarvis.core.DebugLog.log("A11Y", "service connected")
         Audit.record(Category.ACCESSIBILITY, "Accessibility service connected", dedupeMs = 0)
+        BankingMode.onServiceConnected()
+        if (ProtectedApps.isProtected(foregroundPackage)) BankingMode.onProtectedForeground(foregroundPackage)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -41,6 +45,8 @@ class JarvisAccessibilityService : AccessibilityService() {
                 val pkg = event.packageName?.toString() ?: return
                 // Ignore the notification shade / keyboard popping over the real app, and our own task card.
                 if (!isOverlayPackage(pkg) && !(pkg == packageName && !isAppWindow(event.windowId))) foregroundPackage = pkg
+                // FR-28: a banking / UPI app came up (from the launcher, a notification…): step aside at once.
+                if (ProtectedApps.isProtected(pkg)) BankingMode.onProtectedForeground(pkg)
             }
             // Keyboard up/down: keep the live task card above it (only while the card is shown).
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> if (TaskOverlay.showing) TaskOverlay.onWindowsChanged()

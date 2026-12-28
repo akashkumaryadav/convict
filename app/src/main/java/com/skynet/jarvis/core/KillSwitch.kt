@@ -64,7 +64,8 @@ object KillSwitch {
             .putBoolean("off", true)
             .putBoolean("was_listening", JarvisService.running)
             .putBoolean("was_gestures", GestureService.running)
-            .putBoolean("was_a11y", com.skynet.jarvis.actions.A11y.enabledInSettings(app))
+            // Stepped aside for a banking app counts as on: it was only paused.
+            .putBoolean("was_a11y", com.skynet.jarvis.actions.A11y.enabledInSettings(app) || com.skynet.jarvis.safety.BankingMode.holdingOff)
             .commit()
         Audit.record(Category.OTHER, "Kill switch: Skynet turned OFF", dedupeMs = 0)
 

@@ -95,6 +95,9 @@ class ActionExecutor(
     } catch (e: Screen.Unavailable) {
         StepOutcome(false, Lang.t(ctx.lang, Handoff.Permission(Handoff.ACCESSIBILITY).en, Handoff.Permission(Handoff.ACCESSIBILITY).hi),
             Failure.PERMANENT, Handoff.Permission(Handoff.ACCESSIBILITY))
+    } catch (e: Screen.SecretFieldRefused) {
+        // FR-30: never type or tap into a password / OTP / PIN field, from any source (grammar, agent, gesture).
+        StepOutcome(false, Lang.t(ctx.lang, Handoff.SecretField.en, Handoff.SecretField.hi), Failure.PERMANENT, Handoff.SecretField)
     } catch (e: StepFailed) {
         DebugLog.log("ACTION", "✗ ${describe(step)}: ${e.message}")
         StepOutcome(false, Lang.t(ctx.lang, e.en, e.hi), Failure.PERMANENT)
@@ -246,7 +249,7 @@ class ActionExecutor(
                 "${a.payee} की UPI ID सेव नहीं है। पहले Places में सेव करें।")
         val name = place?.payeeName ?: place?.name ?: upi
         Audit.record(Category.OUTBOUND, "Opened a UPI payment", "to $name${a.amount?.let { " · ₹${it.toInt()}" } ?: ""} (you confirm with PIN/biometric)", dedupeMs = 0)
-        Upi.launch(ctx, prefs, upi, name, a.amount, a.note)
+        Upi.launch(prefs, upi, name, a.amount, a.note)
         val amt = a.amount?.let { " of ${it.toInt()} rupees" } ?: ""
         return Lang.t(ac.lang, "Opening payment$amt to $name. Confirm with your PIN or fingerprint.",
             "$name को${a.amount?.let { " ${it.toInt()} रुपये" } ?: ""} पेमेंट खोल रहा हूँ। पिन या फिंगरप्रिंट से कन्फ़र्म करें।")

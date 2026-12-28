@@ -4,7 +4,6 @@
  */
 package com.skynet.jarvis.actions
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.skynet.jarvis.core.Prefs
@@ -30,7 +29,7 @@ object Upi {
         }
     }
 
-    fun launch(ctx: Context, prefs: Prefs, vpa: String, name: String, amount: Double?, note: String? = null) {
-        ctx.startActivity(intent(prefs, vpa, name, amount, note))
-    }
+    /** FR-28: if it opens a protected app (BHIM), Skynet steps aside (accessibility off) first. */
+    suspend fun launch(prefs: Prefs, vpa: String, name: String, amount: Double?, note: String? = null) =
+        com.skynet.jarvis.safety.BankingMode.launch(intent(prefs, vpa, name, amount, note))
 }

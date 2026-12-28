@@ -12,7 +12,7 @@ import org.junit.Test
 
 class PreflightTest {
     private val probe = FakeProbe()
-    private val preflight = Preflight(probe)
+    private val preflight = Preflight(probe, com.skynet.jarvis.safety.ProtectedAppList.defaults())
     private fun step(a: Action) = Planner().plan(listOf(a)).single()
     private fun check(a: Action, inApp: String? = null) = preflight.check(step(a), inApp)
 
@@ -74,5 +74,60 @@ class PreflightTest {
         assertTrue(Handoff.Unlock.en.contains("Unlock"))
         assertTrue(Handoff.AmbiguousTarget("Reply", listOf("Reply to Mom", "Reply to Papa")).en.contains("Reply to Mom"))
         assertTrue(Handoff.Permission(Handoff.ACCESSIBILITY).en.contains("Accessibility"))
+    }
+
+    // ── FR-27: protected (banking / UPI) apps ──
+
+    private val bhimHandoff = Handoff.ProtectedApp("BHIM")
+
+    @Test fun noScreenStepInsideAProtectedAppInFront() {
+        probe.fg = "in.org.npci.upiapp"
+        assertEquals(Gate.NeedsUser(bhimHandoff), check(Action.Tap("Send money")))
+        assertEquals(Gate.NeedsUser(bhimHandoff), check(Action.TypeText("100")))
+        assertEquals(Gate.NeedsUser(bhimHandoff), check(Action.Scroll("down")))
+        val agent = Planner(parseGoal = { null }).plan(listOf(Action.ScreenAct("find the scan button"))).single()
+        assertEquals(Gate.NeedsUser(bhimHandoff), preflight.check(agent, null))
+        // Skynet stepped aside there, so accessibility is off: still the banking reason, not "turn it on".
+        probe.a11yOn = false
+        assertEquals(Gate.NeedsUser(bhimHandoff), check(Action.SystemCmd("back")))
+        // Things that don't touch the screen still work.
+        assertEquals(Gate.Go, check(Action.Volume(1)))
+        assertEquals(Gate.Go, check(Action.Speak("7 pm")))
+    }
+
+    @Test fun noScreenStepAimedAtAProtectedApp() {
+        assertEquals(Gate.NeedsUser(bhimHandoff), check(Action.Tap("Scan"), inApp = "bhim"))
+        assertEquals(Gate.Blocked(bhimHandoff), check(Action.OpenApp("bhim", query = "shop")))
+        val search = Planner(parseGoal = { listOf(Cmd.Search("shop", app = "bhim")) }).plan(listOf(Action.ScreenAct("search shop in bhim"))).single()
+        assertEquals(Gate.Blocked(bhimHandoff), preflight.check(search, null))
+        // A routine preview says so too.
+        assertEquals(Gate.Blocked(bhimHandoff), preflight.capabilities(step(Action.OpenApp("bhim", query = "shop"))))
+    }
+
+    @Test fun openingAProtectedAppIsFineSkynetStepsAsideForIt() {
+        assertEquals(Gate.Go, check(Action.OpenApp("bhim")))
+        assertEquals(Gate.Go, check(Action.Pay("shop@ybl", 10.0)))
+    }
+
+    @Test fun protectedAppHandoffIsReadable() {
+        assertTrue(bhimHandoff.en.contains("BHIM"))
+        assertTrue(bhimHandoff.hi.contains("BHIM"))
+    }
+
+    // ── FR-30: password / OTP / PIN fields ──
+
+    @Test fun neverTypesIntoASecretField() {
+        probe.secretTyping = true
+        assertEquals(Gate.NeedsUser(Handoff.SecretField), check(Action.TypeText("123456")))
+        val type = Planner(parseGoal = { listOf(Cmd.Type("123456")) }).plan(listOf(Action.ScreenAct("type the otp"))).single()
+        assertEquals(Gate.NeedsUser(Handoff.SecretField), preflight.check(type, null))
+        // A tap elsewhere is fine.
+        assertEquals(Gate.Go, check(Action.Tap("Resend")))
+    }
+
+    @Test fun neverTapsIntoASecretField() {
+        probe.secretTaps += "password"
+        assertEquals(Gate.NeedsUser(Handoff.SecretField), check(Action.Tap("password")))
+        assertTrue(Handoff.SecretField.en.contains("password", ignoreCase = true))
     }
 }

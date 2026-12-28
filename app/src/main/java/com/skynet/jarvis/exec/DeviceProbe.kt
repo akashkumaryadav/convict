@@ -29,6 +29,10 @@ interface DeviceProbe {
     fun hasPermission(permission: String): Boolean
     /** Labels of the on-screen elements that match [target] about equally well (FR-14). */
     fun tapCandidates(target: String): List<String>
+    /** FR-30: the field typing would go into is a password / OTP / PIN field. */
+    fun typingIntoSecret(): Boolean = false
+    /** FR-30: the element [target] would tap is a password / OTP / PIN field. */
+    fun tapHitsSecret(target: String): Boolean = false
 
     data class Volume(val level: Int, val max: Int)
 }

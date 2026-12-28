@@ -22,6 +22,8 @@ data class UiNode(
     val selected: Boolean = false,
     /** Not clickable itself but sits inside a clickable row (text of a list item). */
     val underClickable: Boolean = false,
+    /** FR-30: a password / OTP / PIN field ([com.skynet.jarvis.safety.SecretFields]); its text is masked. */
+    val secret: Boolean = false,
 ) {
     val label: String get() = text.ifBlank { desc.ifBlank { hint } }
     val area: Long get() = (r - l).toLong().coerceAtLeast(0) * (b - t).toLong().coerceAtLeast(0)

@@ -6,6 +6,8 @@ package com.skynet.jarvis.exec
 
 import com.skynet.jarvis.os.Cmd
 import com.skynet.jarvis.rules.Action
+import com.skynet.jarvis.safety.AppProtection
+import com.skynet.jarvis.safety.ProtectedApps
 
 /** Preflight verdict for one step. */
 sealed interface Gate {
@@ -21,10 +23,17 @@ sealed interface Gate {
 /**
  * Checks before every step (FR-02, FR-08, FR-14): accessibility, permissions, lock state (via [Risk]),
  * the app in front, a readable screen, an authentication prompt, and an unambiguous target.
+ * FR-27: no screen step inside, or aimed at, a protected (banking / UPI) app. FR-30: never type or tap
+ * into a password / OTP / PIN field.
  */
-class Preflight(private val probe: DeviceProbe) {
+class Preflight(private val probe: DeviceProbe, private val protection: AppProtection = ProtectedApps) {
     /** @param inApp the app the previous steps left in front ("open YouTube, then tap Library"). */
     fun check(step: PlannedStep, inApp: String?): Gate {
+        // Before the accessibility check: Skynet steps aside (accessibility off) while a protected app is in front.
+        if (needsAccessibility(step)) {
+            val here = listOfNotNull(probe.foregroundPkg(), inApp?.let(probe::packageFor))
+            here.firstOrNull(protection::isProtected)?.let { return Gate.NeedsUser(Handoff.ProtectedApp(protection.label(it))) }
+        }
         capabilities(step).let { if (it != Gate.Go) return it }
         if (!step.actsOnScreen && step.tapTarget == null) return Gate.Go
 
@@ -35,11 +44,30 @@ class Preflight(private val probe: DeviceProbe) {
         }
         val text = probe.screenText() ?: return Gate.NeedsUser(Handoff.UnsupportedScreen)
         if (authPrompt.containsMatchIn(text)) return Gate.NeedsUser(Handoff.Auth)
+        if (types(step) && probe.typingIntoSecret()) return Gate.NeedsUser(Handoff.SecretField)
         step.tapTarget?.let { target ->
+            if (probe.tapHitsSecret(target)) return Gate.NeedsUser(Handoff.SecretField)
             val options = probe.tapCandidates(target)
             if (options.size > 1) return Gate.NeedsUser(Handoff.AmbiguousTarget(target, options))
         }
         return Gate.Go
+    }
+
+    private fun types(s: PlannedStep): Boolean = when (val st = s.step) {
+        is Step.Do -> st.action is Action.TypeText
+        is Step.Screen -> st.cmd is Cmd.Type
+        is Step.ModelGoal -> false
+    }
+
+    /** The app a step works inside once it has opened it ("search lofi in YouTube"); plain opens are fine. */
+    private fun drivesInsideApp(s: PlannedStep): String? = when (val st = s.step) {
+        is Step.Do -> (st.action as? Action.OpenApp)?.takeIf { !it.query.isNullOrBlank() }?.name
+        is Step.Screen -> when (val c = st.cmd) {
+            is Cmd.Search -> c.app
+            is Cmd.Play -> c.app
+            else -> null
+        }
+        is Step.ModelGoal -> null
     }
 
     /**
@@ -47,6 +75,8 @@ class Preflight(private val probe: DeviceProbe) {
      * lock state. Also what a routine preview (dry run) shows.
      */
     fun capabilities(step: PlannedStep): Gate {
+        drivesInsideApp(step)?.let(probe::packageFor)?.takeIf(protection::isProtected)
+            ?.let { return Gate.Blocked(Handoff.ProtectedApp(protection.label(it))) }
         if (needsAccessibility(step) && !probe.a11yOn) return Gate.Blocked(Handoff.Permission(Handoff.ACCESSIBILITY))
         permission(step)?.let { if (!probe.hasPermission(it)) return Gate.Blocked(Handoff.Permission(it)) }
         if (probe.locked && step.risk.needsUnlock) return Gate.NeedsUser(Handoff.Unlock)

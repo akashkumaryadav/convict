@@ -24,7 +24,7 @@ class AndroidProbe(private val ctx: Context) : DeviceProbe {
 
     override fun foregroundPkg(): String? = runCatching {
         JarvisAccessibilityService.instance?.appRoot()?.packageName?.toString()
-    }.getOrNull()
+    }.getOrNull() ?: com.skynet.jarvis.safety.BankingMode.asideFor() // stepped aside: the service can't see, we know
 
     override fun packageFor(app: String): String? = runCatching {
         (AppIndex.get(ctx).resolve(app) as? Resolved.App)?.entry?.pkg
@@ -50,6 +50,10 @@ class AndroidProbe(private val ctx: Context) : DeviceProbe {
 
     override fun hasPermission(permission: String): Boolean =
         ctx.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    override fun typingIntoSecret(): Boolean = capture()?.snap?.let { ScreenMatcher.typingTarget(it)?.secret } == true
+
+    override fun tapHitsSecret(target: String): Boolean = capture()?.snap?.let { ScreenMatcher.find(it, target)?.secret } == true
 
     override fun tapCandidates(target: String): List<String> =
         capture()?.snap?.let { s -> ScreenMatcher.findAll(s, target).map { it.label.ifBlank { it.viewId } } } ?: emptyList()

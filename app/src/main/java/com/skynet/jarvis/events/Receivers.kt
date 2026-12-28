@@ -55,6 +55,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(EXTRA_PENDING_ID, -1)
         Notifications.cancel(context, intent.getIntExtra(EXTRA_NOTIF_ID, -1))
+        if (intent.getBooleanExtra(EXTRA_A11Y_RETURN, false)) { com.skynet.jarvis.safety.BankingMode.returnFromNotice(context); return }
         val job = PendingActions.take(id) ?: run {
             Notifications.info(context, "That action expired (Skynet restarted). Ask again.")
             return
@@ -65,6 +66,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_PENDING_ID = "pending_id"
         const val EXTRA_NOTIF_ID = "notif_id"
+        /** Banking mode's "Turn back on" (core/Notifications.bankingPaused). */
+        const val EXTRA_A11Y_RETURN = "a11y_return"
     }
 }
 
