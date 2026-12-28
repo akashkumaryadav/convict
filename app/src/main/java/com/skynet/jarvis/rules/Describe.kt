@@ -74,6 +74,7 @@ object Describe {
         }
         is Action.ScreenAct -> "on screen: ${a.goal}"
         is Action.GestureMode -> "gesture mode ${if (a.on) "on" else "off"}"
+        Action.WatchMe -> "watch you and learn it"
         is Action.Remember -> "remember ${a.alias} is ${a.contact}"
         is Action.SpendQuery -> "tell me ${a.category ?: "total"} spending (${a.period})"
         is Action.SetBudget -> "set ${a.category ?: "monthly"} budget to ₹${a.amount.toInt()}"

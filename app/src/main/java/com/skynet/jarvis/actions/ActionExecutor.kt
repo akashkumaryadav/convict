@@ -84,6 +84,8 @@ class ActionExecutor(
     var onScreenGoalCompleted: ((goal: String, pkg: String, steps: List<com.skynet.jarvis.os.AgentStepRecord>) -> Unit)?
         get() = screenAgent.onGoalCompleted
         set(v) { screenAgent.onGoalCompleted = v }
+    /** FR-39: replays learned skills step by step, without the model. */
+    private val skillRunner = com.skynet.jarvis.skills.SkillRunner(apps)
 
     fun speak(text: String) = speaker.say(text)
 
@@ -98,6 +100,7 @@ class ActionExecutor(
         val r = when (step) {
             is Step.Do -> outcome(step.action, ctx)?.let { o -> outcomeOf(o, ctx) } ?: StepOutcome.ok(run(step.action, ctx))
             is Step.Screen -> outcomeOf(screenAgent.exec(step.cmd, step.goal, step.insideApp), ctx)
+            is Step.Skill -> outcomeOf(skillRunner.run(step), ctx)
             is Step.ModelGoal -> outcomeOf(screenAgent.finish(step.goal, step.done, ctx.ask), ctx)
         }
         DebugLog.log("ACTION", "${if (r.ok) "✓" else "✗"} ${describe(step)}${r.spoken?.let { " → $it" } ?: ""}")
@@ -123,6 +126,7 @@ class ActionExecutor(
     private fun describe(step: Step): String = when (step) {
         is Step.Do -> Describe.action(step.action)
         is Step.Screen -> com.skynet.jarvis.agent.TaskLabels.cmd(step.cmd)
+        is Step.Skill -> "skill step ${step.index + 1}: ${step.step.label()}"
         is Step.ModelGoal -> "finish \"${step.goal}\" on screen"
     }
 
@@ -163,6 +167,7 @@ class ActionExecutor(
         is Action.OpenApp, is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.Media, is Action.SystemCmd,
         is Action.ScreenAct -> say(outcome(a, ac)!!, ac)
         is Action.GestureMode -> gestureMode(a.on, ac)
+        Action.WatchMe -> com.skynet.jarvis.skills.DemoSession.start(ctx, ac.lang)
         is Action.Remember -> {
             val c = memory.saveAlias(a.alias, a.contact)
             if (c == null) Lang.t(ac.lang, "I couldn't find ${a.contact} in contacts.", "${a.contact} कॉन्टैक्ट्स में नहीं मिला।")

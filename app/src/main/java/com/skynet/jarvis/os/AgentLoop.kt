@@ -54,6 +54,10 @@ data class AgentStepRecord(
     val text: String? = null,
     val textSlot: Boolean = false,
     val pkg: String = "",
+    /** The element acted on (for TYPE/ENTER: the typing target) and the screen size, for skills (FR-39). */
+    val node: UiNode? = null,
+    val screenW: Int = 0,
+    val screenH: Int = 0,
 )
 
 data class AgentResult(val outcome: Outcome, val screens: Int, val modelCalls: Int, val steps: List<AgentStepRecord>)
@@ -159,7 +163,7 @@ class AgentLoop(
                 remember("$what → ${if (ok) "screen changed" else "nothing changed"}")
                 if (ok) {
                     did += what
-                    records += record(op, node, snap.pkg)
+                    records += record(op, node, snap)
                     stalls = 0
                     lesson = null
                 } else {
@@ -247,15 +251,20 @@ class AgentLoop(
 
         private fun end(o: Outcome) = AgentResult(o, screens, calls, records.toList())
 
-        private fun record(op: AgentOp, node: UiNode?, pkg: String): AgentStepRecord = when (op) {
-            is AgentOp.Tap -> AgentStepRecord("TAP", node?.let(ScreenPruner::roleOf).orEmpty(), node?.label?.ifBlank { node.viewId.replace('_', ' ') }.orEmpty(), node?.viewId.orEmpty(), pkg = pkg)
-            is AgentOp.Type -> AgentStepRecord(if (op.submit) "TYPE_SUBMIT" else "TYPE", text = op.text,
-                textSlot = goal.contains(op.text.trim(), ignoreCase = true), pkg = pkg)
-            is AgentOp.Scroll -> AgentStepRecord("SCROLL", text = op.direction, pkg = pkg)
-            is AgentOp.Open -> AgentStepRecord("OPEN", label = op.app, pkg = pkg)
-            AgentOp.Back -> AgentStepRecord("BACK", pkg = pkg)
-            AgentOp.Enter -> AgentStepRecord("ENTER", pkg = pkg)
-            else -> AgentStepRecord("WAIT", pkg = pkg)
+        private fun record(op: AgentOp, node: UiNode?, snap: ScreenSnapshot): AgentStepRecord {
+            val pkg = snap.pkg
+            val field = if (op is AgentOp.Type || op == AgentOp.Enter) ScreenMatcher.typingTarget(snap) else node
+            val r = when (op) {
+                is AgentOp.Tap -> AgentStepRecord("TAP", node?.let(ScreenPruner::roleOf).orEmpty(), node?.label?.ifBlank { node.viewId.replace('_', ' ') }.orEmpty(), node?.viewId.orEmpty(), pkg = pkg)
+                is AgentOp.Type -> AgentStepRecord(if (op.submit) "TYPE_SUBMIT" else "TYPE", text = op.text,
+                    textSlot = goal.contains(op.text.trim(), ignoreCase = true), pkg = pkg)
+                is AgentOp.Scroll -> AgentStepRecord("SCROLL", text = op.direction, pkg = pkg)
+                is AgentOp.Open -> AgentStepRecord("OPEN", label = op.app, pkg = pkg)
+                AgentOp.Back -> AgentStepRecord("BACK", pkg = pkg)
+                AgentOp.Enter -> AgentStepRecord("ENTER", pkg = pkg)
+                else -> AgentStepRecord("WAIT", pkg = pkg)
+            }
+            return r.copy(node = field, screenW = snap.width, screenH = snap.height)
         }
     }
 

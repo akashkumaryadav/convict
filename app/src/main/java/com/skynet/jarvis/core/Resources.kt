@@ -24,6 +24,8 @@ enum class ResKind(val budgetMs: Long?) {
     POLLER(31 * 60_000L),
     /** An overlay window held for a task (the agent session's touch watch). */
     OVERLAY(10 * 60_000L),
+    /** Extra accessibility events while "watch me" records a demonstration (FR-40); at most 5 min. */
+    SCREEN_EVENTS(5 * 60_000L),
 }
 
 /**

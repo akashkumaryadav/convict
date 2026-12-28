@@ -118,6 +118,10 @@ sealed interface Action {
     @Serializable @SerialName("screen_act")
     data class ScreenAct(val goal: String) : Action
 
+    /** "Watch me": record your own taps, typing and scrolls and save them as a skill (FR-40). */
+    @Serializable @SerialName("watch_me")
+    data object WatchMe : Action
+
     @Serializable @SerialName("gesture_mode")
     data class GestureMode(val on: Boolean) : Action
 

@@ -97,8 +97,8 @@ interface TxnDao {
 }
 
 @Database(
-    entities = [RuleEntity::class, AliasEntity::class, PlaceEntity::class, TxnEntity::class, ReceiptEntity::class],
-    version = 2,
+    entities = [RuleEntity::class, AliasEntity::class, PlaceEntity::class, TxnEntity::class, ReceiptEntity::class, SkillEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -107,10 +107,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun placeDao(): PlaceDao
     abstract fun txnDao(): TxnDao
     abstract fun receiptDao(): ReceiptDao
+    abstract fun skillDao(): SkillDao
 
     companion object {
         /** Never destructive: every version bump adds a migration here (your rules, people and places stay). */
-        val MIGRATIONS: Array<Migration> = arrayOf(Migrations.V1_TO_V2)
+        val MIGRATIONS: Array<Migration> = arrayOf(Migrations.V1_TO_V2, Migrations.V2_TO_V3)
 
         fun get(ctx: Context): AppDatabase =
             Room.databaseBuilder(ctx, AppDatabase::class.java, "skynet.db").addMigrations(*MIGRATIONS).build()
@@ -130,6 +131,20 @@ object Migrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(CREATE_RECEIPTS)
             db.execSQL(INDEX_RECEIPTS)
+        }
+    }
+
+    /** v0.9.0: learned skills (FR-39, FR-40). Additive: a new table, nothing else touched. */
+    const val CREATE_SKILLS = "CREATE TABLE IF NOT EXISTS `skills` (`id` TEXT NOT NULL, `pkg` TEXT NOT NULL, `app` TEXT NOT NULL, " +
+        "`name` TEXT NOT NULL, `goalPattern` TEXT NOT NULL, `slots` TEXT NOT NULL, `steps` TEXT NOT NULL, `lessons` TEXT NOT NULL, " +
+        "`successCount` INTEGER NOT NULL, `failCount` INTEGER NOT NULL, `failStreak` INTEGER NOT NULL, `lastUsed` INTEGER NOT NULL, " +
+        "`createdAt` INTEGER NOT NULL, `source` TEXT NOT NULL, PRIMARY KEY(`id`))"
+    const val INDEX_SKILLS = "CREATE INDEX IF NOT EXISTS `index_skills_pkg` ON `skills` (`pkg`)"
+
+    val V2_TO_V3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(CREATE_SKILLS)
+            db.execSQL(INDEX_SKILLS)
         }
     }
 }

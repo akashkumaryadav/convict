@@ -52,6 +52,10 @@ class FakeExecutor(private val probe: FakeProbe) : Executor {
                 is Cmd.Search -> { c.app?.let { probe.fg = probe.packageFor(it) }; probe.text = "results for ${c.query}" }
                 else -> probe.hash = (probe.hash ?: 0) + 1
             }
+            is Step.Skill -> when (val op = step.step.op) {
+                is com.skynet.jarvis.skills.SkillOp.Open -> probe.fg = probe.packageFor(op.app)
+                else -> probe.hash = (probe.hash ?: 0) + 1
+            }
             is Step.ModelGoal -> return StepOutcome.ok("Done.")
         }
         return StepOutcome.ok()

@@ -40,7 +40,7 @@ enum class Risk {
             is Action.TypeText -> if (a.submit) OUTBOUND else SENSITIVE
             is Action.Tap -> maxOf(SENSITIVE, ofLabel(a.target))
             is Action.ScreenAct -> maxOf(SENSITIVE, ofGoal(a.goal))
-            is Action.OpenApp, is Action.Scroll, is Action.GestureMode, is Action.Remember -> SENSITIVE
+            is Action.OpenApp, is Action.Scroll, is Action.GestureMode, is Action.Remember, Action.WatchMe -> SENSITIVE
         }
 
         fun of(actions: List<Action>): Risk = actions.maxOfOrNull(::of) ?: SAFE

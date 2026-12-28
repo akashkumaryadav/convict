@@ -40,6 +40,8 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // FR-40 "watch me": one flag check when not recording (WS4).
+        if (com.skynet.jarvis.skills.DemoSession.active) com.skynet.jarvis.skills.DemoSession.onEvent(this, event)
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val pkg = event.packageName?.toString() ?: return

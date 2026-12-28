@@ -56,6 +56,7 @@ class Preflight(private val probe: DeviceProbe, private val protection: AppProte
     private fun types(s: PlannedStep): Boolean = when (val st = s.step) {
         is Step.Do -> st.action is Action.TypeText
         is Step.Screen -> st.cmd is Cmd.Type
+        is Step.Skill -> st.step.op is com.skynet.jarvis.skills.SkillOp.Type
         is Step.ModelGoal -> false
     }
 
@@ -67,6 +68,7 @@ class Preflight(private val probe: DeviceProbe, private val protection: AppProte
             is Cmd.Play -> c.app
             else -> null
         }
+        is Step.Skill -> null // a skill replays inside the app it was learned in; Preflight still checks the foreground
         is Step.ModelGoal -> null
     }
 
@@ -90,11 +92,12 @@ class Preflight(private val probe: DeviceProbe, private val protection: AppProte
 
     private fun needsAccessibility(s: PlannedStep): Boolean = when (val st = s.step) {
         is Step.Do -> when (val a = st.action) {
-            is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.ScreenAct -> true
+            is Action.Tap, is Action.TypeText, is Action.Scroll, is Action.ScreenAct, Action.WatchMe -> true
             is Action.SystemCmd -> a.command.lowercase() in a11ySystem
             else -> false
         }
         is Step.Screen -> s.actsOnScreen || (st.cmd is Cmd.System && st.cmd.command.lowercase() in a11ySystem)
+        is Step.Skill -> true
         is Step.ModelGoal -> true
     }
 

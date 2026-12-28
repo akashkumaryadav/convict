@@ -49,6 +49,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
         people(this)
         places(this)
         rules(this)
+        skills(this)
         receipts(this)
         access(this)
         habits(this)
@@ -162,6 +163,53 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
             ruleControls(this, list, this, r)
             divider()
         }
+    }
+
+    // ── skills (FR-39, FR-40) ──
+
+    private fun skills(root: LinearLayout) = root.card {
+        label("Skills")
+        muted("Things Skynet learned to do in your apps, from a finished task or from “watch me”. They replay " +
+            "without the AI, each step checked; if the screen changed, the AI takes over from there. Passwords " +
+            "and what you typed are never stored.", 10)
+        val list = column().apply { smoothList() }
+        fun refresh(all: Map<String, List<com.skynet.jarvis.skills.Skill>>) {
+            list.removeAllViews()
+            if (all.isEmpty()) list.muted("None yet. Say “watch me”, do something once, then say “done”.")
+            all.forEach { (app, skills) ->
+                list.label(app, Neo.ACCENT, bottomDp = 4)
+                skills.forEach { s -> skillRow(list, s) }
+            }
+        }
+        scope.launch { m.skills?.store?.skills?.collect { refresh(m.skillsByApp()) } ?: refresh(emptyMap()) }
+    }
+
+    private fun skillRow(list: LinearLayout, s: com.skynet.jarvis.skills.Skill) {
+        val stats = buildList {
+            add("${s.steps.size} steps")
+            add("✓ ${s.successCount}  ✗ ${s.failCount}")
+            add(if (s.lastUsed > 0) "used ${stamp.format(Date(s.lastUsed))}" else "not used yet")
+            if (s.benched) add("paused: kept failing")
+            if (s.source == com.skynet.jarvis.skills.Skill.SOURCE_DEMO) add("from watch me")
+        }.joinToString(" · ")
+        list.item("“${s.name}”", stats, listOf(
+            "Preview" to { _ ->
+                val steps = s.steps.mapIndexed { i, st -> "${i + 1}. ${st.label(s.slots.associateWith { "{$it}" })}" }.joinToString("\n")
+                val lessons = if (s.lessons.isEmpty()) "" else "\n\nLessons:\n" + s.lessons.joinToString("\n") { "• $it" }
+                host.confirm("“${s.name}”", steps + lessons, "OK") {}
+            },
+            "Rename" to { _ ->
+                scope.launch {
+                    val to = askText("Rename skill", s.name, "What you say to run it ({q} = a blank)") ?: return@launch
+                    if (!m.renameSkill(s.id, to)) host.toast("The name can't be empty")
+                }
+            },
+            "Delete" to { row ->
+                ask("Delete skill “${s.name}”?", "Skynet will use the AI for this again (and may relearn it).") {
+                    list.removeAnimated(row); m.deleteSkill(s.id)
+                }
+            },
+        ))
     }
 
     // ── receipts ──

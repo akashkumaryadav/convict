@@ -6,6 +6,8 @@ package com.skynet.jarvis.exec
 
 import com.skynet.jarvis.os.Cmd
 import com.skynet.jarvis.rules.Action
+import com.skynet.jarvis.skills.SkillOp
+import com.skynet.jarvis.skills.SkillStep
 
 /** One unit of work for the [Executor]. */
 sealed interface Step {
@@ -14,6 +16,12 @@ sealed interface Step {
 
     /** One step of a screen goal the grammar understood; [goal] gates risky buttons. */
     data class Screen(val cmd: Cmd, val goal: String, val insideApp: Boolean) : Step
+
+    /**
+     * One step of a learned skill (FR-39), replayed without the model; [step] has its slots filled.
+     * [index] = its position in the skill (for the lesson when it doesn't match); [goal] gates risky buttons.
+     */
+    data class Skill(val step: SkillStep, val goal: String, val skillId: String, val index: Int) : Step
 
     /** The grammar's steps stopped short: the on-device model finishes [goal] from the live screen. */
     data class ModelGoal(val goal: String, val done: List<String>) : Step
@@ -42,6 +50,7 @@ data class PlannedStep(
             is Cmd.Play -> c.app
             else -> null
         }
+        is Step.Skill -> (step.step.op as? SkillOp.Open)?.app
         is Step.ModelGoal -> null
     }
 
@@ -50,6 +59,7 @@ data class PlannedStep(
         is Step.Do -> step.action is Action.Tap || step.action is Action.TypeText || step.action is Action.Scroll
         is Step.Screen -> step.cmd is Cmd.Tap || step.cmd is Cmd.Type || step.cmd is Cmd.Scroll ||
             (step.cmd is Cmd.Search && step.cmd.app == null)
+        is Step.Skill -> step.step.op.let { it == SkillOp.Tap || it is SkillOp.Type || it is SkillOp.Scroll || it == SkillOp.Enter }
         is Step.ModelGoal -> false
     }
 
@@ -57,6 +67,8 @@ data class PlannedStep(
     val tapTarget: String? get() = when (step) {
         is Step.Do -> (step.action as? Action.Tap)?.target
         is Step.Screen -> (step.cmd as? Cmd.Tap)?.target
+        // Replay finds its element by identity (skills.ElementLocator), which refuses look-alikes itself.
+        is Step.Skill -> null
         is Step.ModelGoal -> null
     }
 }
