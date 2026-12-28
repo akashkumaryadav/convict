@@ -45,7 +45,12 @@ data class GesturePlan(
  *
  * Swipe defaults follow how you see your hand move: LEFT = back / previous, RIGHT = forward / next.
  */
-class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit = {}) {
+class GestureActions(
+    private val ctx: Context,
+    private val onDisarm: () -> Unit = {},
+    /** FR-34: start the air cursor (only gesture mode can; elsewhere, e.g. the editor's Test, nothing). */
+    private val onAirCursor: () -> Unit = {},
+) {
     private val app = ctx.applicationContext
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val vibrator = ctx.getSystemService(VibratorManager::class.java).defaultVibrator
@@ -146,6 +151,7 @@ class GestureActions(private val ctx: Context, private val onDisarm: () -> Unit 
                 }
             }
             TargetType.DISARM -> GesturePlan("Disarm (hold open palm to re-arm)") { onDisarm(); buzz(15) }
+            TargetType.AIR_CURSOR -> screen("Air cursor (☝ moves · pinch taps · ✌ scrolls · ✊ exits)", buzzMs = 40) { onAirCursor() }
             TargetType.STOP_GESTURES -> GesturePlan("Exit gesture mode") {
                 buzz(120)
                 ctx.stopService(Intent(ctx, GestureService::class.java))

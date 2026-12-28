@@ -20,6 +20,10 @@ import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.audit.Severity
 import com.skynet.jarvis.core.Author
 import com.skynet.jarvis.core.Confirmations
+import com.skynet.jarvis.gestures.GestureKind
+import com.skynet.jarvis.gestures.GestureMap
+import com.skynet.jarvis.gestures.GestureTarget
+import com.skynet.jarvis.gestures.TargetType
 import com.skynet.jarvis.net.NetConsent
 import kotlinx.coroutines.Job
 import com.skynet.jarvis.brain.ModelStatus
@@ -395,6 +399,15 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             com.skynet.jarvis.agent.TaskOverlay.refresh()
         }
         muted("Shows steps, progress and \"your turn\" questions over other apps. The notification shows progress either way.")
+        text("Show agent cursor", 14f, Neo.TEXT, Neo.medium)
+        chips(listOf("On", "Off"), if (g.prefs.agentCursor) 0 else 1) { g.prefs.agentCursor = it == 0 }
+        muted("A small pointer glides to whatever Skynet is about to tap, type into or scroll, with a label. Touch the screen any time to take over.")
+        text("Air cursor", 14f, Neo.TEXT, Neo.medium)
+        val airOn = GestureMap.load(host).global[GestureKind.POINT]?.type == TargetType.AIR_CURSOR
+        chips(listOf("On — ☝ starts it", "Off"), if (airOn) 0 else 1) {
+            GestureMap.set(host, null, GestureKind.POINT, if (it == 0) GestureTarget.of(TargetType.AIR_CURSOR) else null)
+        }
+        muted("In gesture mode, arm, then hold ☝ still: your fingertip moves a pointer. Pinch = tap, pinch-hold = long-press, pinch and move = drag, ✌ up/down = scroll, ✊ = back to gestures.")
         text("Lock screen panel", 14f, Neo.TEXT, Neo.medium)
         chips(listOf("On", "Off"), if (g.prefs.lockScreenPanel) 0 else 1) { g.prefs.lockScreenPanel = it == 0 }
         muted("Wake word on a locked phone: quick things (time, volume, media, torch, reminders) run right away; calls, messages, apps and screen control ask you to unlock first.")

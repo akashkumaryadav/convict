@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.gestures
 
+import com.skynet.jarvis.ui.cursor.AirSource
 import com.skynet.jarvis.ui.cursor.OneEuro2D
 import com.skynet.jarvis.ui.cursor.PointerPredictor
 import kotlin.math.abs
@@ -55,20 +56,20 @@ class AirPointer(
     private val mapper: PointerMapper,
     private val cfg: AirConfig = AirConfig(),
     private val gesture: GestureConfig = GestureConfig(),
-    val predictor: PointerPredictor = PointerPredictor(),
+    override val predictor: PointerPredictor = PointerPredictor(),
     private val emit: (AirEvent) -> Unit,
-) {
+) : AirSource {
     private val filter = OneEuro2D()
     private val slopPx = cfg.dragSlop * minOf(mapper.screenW, mapper.screenH)
     private val stepPx = cfg.scrollStep * mapper.screenH
 
     var x = mapper.screenW / 2f; private set
     var y = mapper.screenH / 2f; private set
-    var visible = false; private set
-    var pressed = false; private set
-    var dragging = false; private set
+    @Volatile override var visible = false; private set
+    @Volatile override var pressed = false; private set
+    @Volatile override var dragging = false; private set
     /** 0..1 towards a long-press while pinched (the cursor draws it as a ring). */
-    var holdProgress = 0f; private set
+    @Volatile override var holdProgress = 0f; private set
     var exited = false; private set
 
     private var lostSince = NONE

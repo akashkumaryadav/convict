@@ -20,6 +20,8 @@ enum class ResKind(val budgetMs: Long?) {
     WAKE_LOCK(60_000L),
     LOCATION(2 * 60_000L),
     SENSOR(null),
+    /** An overlay window held for a task (the agent session's touch watch). */
+    OVERLAY(10 * 60_000L),
 }
 
 /**

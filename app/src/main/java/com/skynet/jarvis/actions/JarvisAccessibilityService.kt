@@ -84,6 +84,7 @@ class JarvisAccessibilityService : AccessibilityService() {
      * it is made touch-transparent for the gesture's duration first.
      */
     private fun dispatchPastCard(g: GestureDescription, durationMs: Long, covered: Boolean): Boolean {
+        com.skynet.jarvis.ui.cursor.TouchWatch.own.dispatched(durationMs + PASS_THROUGH_LEAD_MS) // FR-32: not the user's touch
         if (!covered) return dispatchGesture(g, null, null)
         main.post {
             TaskOverlay.passThrough(durationMs + PASS_THROUGH_EXTRA_MS)
@@ -91,6 +92,9 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
         return true
     }
+
+    /** A prepared gesture (the air cursor's press / drag strokes), past the task card like every synthetic touch. */
+    fun dispatch(g: GestureDescription, durationMs: Long): Boolean = dispatchPastCard(g, durationMs, covered = TaskOverlay.showing)
 
     override fun onInterrupt() = Unit
 

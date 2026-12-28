@@ -121,4 +121,12 @@ class AirPointerTest {
         assertTrue(air.predictor.at(t - 33)) // at the last sample's time
         assertEquals(air.x, air.predictor.x, 1f)
     }
+
+    @Test fun airCursorIsOptInInTheGestureMap() {
+        assertTrue(GestureMapping.DEFAULTS.values.none { it.type == TargetType.AIR_CURSOR })
+        val t = GestureTarget.of(TargetType.AIR_CURSOR)
+        assertEquals(t, GestureTarget.decode(t.encode()))
+        val m = GestureMapping().with(null, GestureKind.POINT, t)
+        assertEquals(t, GestureMapping.fromJson(m.toJson()).resolve(GestureKind.POINT, null).target)
+    }
 }

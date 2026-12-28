@@ -71,6 +71,7 @@ object KillSwitch {
         // Anything running or queued stops; the live task card, notification and lock-screen panel go away.
         runCatching { g.coordinator.stopAll() }
         runCatching { com.skynet.jarvis.agent.TaskUi.shutdown() }
+        runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { com.skynet.jarvis.ui.cursor.CursorOverlay.removeNow() } }
 
         // Mic, camera, audio focus, AI model, sensors: everything registered is released now (FR-25).
         Resources.releaseAll("kill switch", includeSticky = true)

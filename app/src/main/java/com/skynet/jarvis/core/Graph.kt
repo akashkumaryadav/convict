@@ -93,6 +93,9 @@ class Graph(context: Context) {
         events.subscribe { ruleEngine.onEvent(it) }
         events.subscribe { if (it is Event.PlaceEntered) places.onEntered(it.place) }
         com.skynet.jarvis.rules.Routines.bind(ruleStore, scope)
+        // FR-31/32/33: the agent cursor + takeover checkpoint before each screen act; session hooks.
+        com.skynet.jarvis.os.Screen.visualizer = com.skynet.jarvis.ui.cursor.AgentVisualizer(coordinator) { prefs.agentCursor }
+        coordinator.sessionHooks = com.skynet.jarvis.ui.cursor.AgentSession(app) { coordinator }
         com.skynet.jarvis.suggest.SuggestionEngine.bind(this)
     }
 }

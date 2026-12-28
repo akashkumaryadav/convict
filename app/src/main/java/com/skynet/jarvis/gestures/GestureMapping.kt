@@ -44,6 +44,8 @@ enum class TargetType(val label: String, val screen: Boolean = false, val rotary
     CONFIRM_PENDING("Confirm pending action"),
     CANCEL_PENDING("Cancel pending action"),
     DISARM("Disarm gestures"),
+    /** FR-34 (opt-in): your fingertip drives a pointer until ✊. */
+    AIR_CURSOR("Air cursor — point to move, pinch to tap", screen = true),
     STOP_GESTURES("Stop gesture mode"),
     COMMAND("Run a command…", screen = true),
 }

@@ -36,6 +36,9 @@ class GestureService : LifecycleService() {
     private lateinit var engine: GestureEngine
     private var lastActive = 0L
     private var degraded = false
+    /** FR-34: while on, camera frames go only to the air cursor (swipes, circles, knob suspended). */
+    @Volatile private var air: AirCursor? = null
+    private var cameraRotation = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -48,7 +51,7 @@ class GestureService : LifecycleService() {
         val prefs = JarvisApp.graph.prefs
         GestureMap.load(this) // into memory now, so no gesture ever touches disk
         CustomGestureStore.load(this)
-        val actions = GestureActions(this) { engine.disarm() }
+        val actions = GestureActions(this, onDisarm = { engine.disarm() }, onAirCursor = ::startAir)
         engine = GestureEngine(
             GestureConfig.forSensitivity(prefs.gestureSensitivity, prefs.gestureMirrored),
             customs = { CustomGestureStore.library },
@@ -87,7 +90,11 @@ class GestureService : LifecycleService() {
     private fun resume() {
         if (tracker != null) return
         lastActive = SystemClock.uptimeMillis()
-        tracker = HandTracker(this, this) { hand, t -> engine.onFrame(hand, t) }.also { it.degraded = degraded; it.start() }
+        cameraRotation = displayRotationDeg(this)
+        tracker = HandTracker(this, this) { hand, t ->
+            val a = air
+            if (a != null && a.active) a.onFrame(hand, t) else engine.onFrame(hand, t)
+        }.also { it.degraded = degraded; it.start() }
         status(ACTIVE_TEXT)
     }
 
@@ -96,6 +103,7 @@ class GestureService : LifecycleService() {
         lastActive = maxOf(lastActive, t.lastHandSeenAt())
         t.close()
         tracker = null
+        stopAir()
         engine.disarm()
         status("Gesture mode paused — $why. Resumes by itself.")
     }
@@ -103,7 +111,20 @@ class GestureService : LifecycleService() {
     private fun status(text: String) =
         getSystemService(NotificationManager::class.java).notify(Notifications.ID_GESTURE, Notifications.ongoing(this, text))
 
+    /** Main thread (a mapped gesture's action). */
+    private fun startAir() {
+        if (air?.active == true || tracker == null) return
+        val a = AirCursor(this, JarvisApp.graph.prefs.gestureMirrored, cameraRotation) { air = null; engine.disarm() }
+        if (a.start()) { air = a; lastActive = SystemClock.uptimeMillis() }
+    }
+
+    private fun stopAir() {
+        air?.stop()
+        air = null
+    }
+
     override fun onDestroy() {
+        stopAir()
         running = false
         tracker?.close()
         tracker = null
