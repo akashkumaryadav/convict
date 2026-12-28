@@ -66,6 +66,8 @@ data class Request(
     val onStepDone: ((Action) -> Unit)? = null,
     /** Runs after approval, before the first step (routine bookkeeping). */
     val beforeRun: (() -> Unit)? = null,
+    /** FR-41: the wake word's speaker check (spoken requests only; null = typed / touched, unaffected). */
+    val voice: VoiceProof? = null,
 )
 
 data class RunResult(
@@ -227,12 +229,14 @@ class Coordinator(
                 req.showCard ?: TaskLabels.showsCard(rule, needsReview))
             tracker.setCanceller { stopAll() } // the card / notification Cancel stops everything
             try {
+                // FR-41: a stranger's voice gets no unlock prompt and no review question.
+                voiceCheck()?.let { return it }
                 // One unlock for the whole request, before the review (quick things run locked).
                 if (probe.locked) {
                     if (Risk.needsUnlock(rule)) { if (!unlock()) return handedOff(Handoff.Unlock, null) }
                     else unlockGate.ranLocked(req.summary)
                 }
-                if (needsReview && !review()) return declined()
+                if (needsReview && !reviewed && !review()) return declined()
                 req.beforeRun?.invoke()
                 if (!isNow) {
                     saver.save(rule)
@@ -386,17 +390,34 @@ class Coordinator(
             is Step.ModelGoal -> true
         }
 
-        private suspend fun review(): Boolean {
+        /**
+         * @param byVoice false = only the card / 👍 can answer (FR-41: an unsure voice). The question is
+         *   still spoken; whatever is said back is ignored.
+         */
+        private suspend fun review(question: String = Replies.p.confirm(lang, req.summary), byVoice: Boolean = true): Boolean {
             reviewed = true
-            val question = Replies.p.confirm(lang, req.summary)
             val label = TaskLabels.confirmLabel(rule)
             val cancel = Lang.t(lang, "Cancel", "रद्द")
             return waitingForUser {
                 when (val a = req.approval) {
                     Approval.Given -> true
-                    is Approval.Voice -> tracker.confirm(question, label, cancel, graceMs = a.graceMs) { a.ask(question) }
+                    is Approval.Voice -> if (byVoice) tracker.confirm(question, label, cancel, graceMs = a.graceMs) { a.ask(question) }
+                        else tracker.confirm(question, label, cancel, graceMs = VoiceGate.CONFIRM_TIMEOUT_MS) { a.ask(question); null }
                     is Approval.Card -> tracker.confirm(question, label, cancel, graceMs = a.timeoutMs) { null }
                 }
+            }
+        }
+
+        /** FR-41: null = go on; otherwise the result (declined on the card, or refused). */
+        private suspend fun voiceCheck(): RunResult? {
+            val proof = req.voice ?: return null
+            val d = VoiceGate.check(proof, rule.actions, probe.locked)
+            if (d != VoiceGate.Decision.ALLOW || proof.known != null)
+                trace(TraceEvent(req.id, req.source, "voice_id", label = req.title, outcome = "${proof.mode} · ${proof.known} → $d"))
+            return when (d) {
+                VoiceGate.Decision.ALLOW -> null
+                VoiceGate.Decision.CONFIRM -> if (review(VoiceGate.unsureQuestion(lang, req.summary), byVoice = false)) null else declined()
+                VoiceGate.Decision.REFUSE -> { proof.refused(req.summary); handedOff(Handoff.VoiceNotRecognised, null) }
             }
         }
 

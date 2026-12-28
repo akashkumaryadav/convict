@@ -209,6 +209,26 @@ and varied; Setup → Preferences → "Speak confirmations" controls how chatty 
 Licences: the downloaded engine includes espeak-ng (GPL-3.0); the Hindi Piper voices are
 CC BY-NC-SA 4.0 (personal use). Neither is bundled in the APK.
 
+### Voice ID (FR-41)
+
+Setup → **Voice ID**: say "Convict, open YouTube" 3–5 times (a level meter shows you're heard; takes
+that are too quiet, too loud/clipped, too short or unlike the others are rejected). Skynet averages
+the speaker embeddings into your voiceprint and sets the match threshold from how steady your takes
+were. After each wake word, the audio of "Convict" is checked against it on the phone:
+- **Sensitive only** (default): calls, messages, payments, buying/deleting, pressing Send/Pay, contact
+  changes, and anything that would need an unlock. Everyday commands are never slowed down.
+- **Everything**: every spoken command (the check runs alongside speech recognition).
+- **Off**.
+
+Not your voice → "I don't recognise your voice", refused and written to the access log as suspicious.
+Not sure → it asks on the screen (card / 👍), never by voice. Typed commands are unaffected. The
+voiceprint is an AES-GCM-encrypted file in app-private storage with its key in the Android Keystore;
+no audio is ever saved, and Delete removes both. Test shows your score against the threshold.
+Model: 3D-Speaker **CAM++** (VoxCeleb, 16 kHz, ~28 MB) run by the same downloaded sherpa-onnx engine;
+it loads only after a wake word and unloads after 2 idle minutes. Licence: 3D-Speaker models are
+Apache-2.0 (trained on VoxCeleb, CC BY 4.0); not bundled in the APK. The download is SHA-256-pinned and
+refused until the hash is pinned in `ModelCatalog.VOICE_ID_SHA256`.
+
 ## Battery
 
 Skynet doesn't run everything at once (Setup → **Battery**):
@@ -263,6 +283,7 @@ The **Debug** tab lets you test each part on its own. Dry run is on by default, 
 | Brain | Gemma 3n E4B / E2B int4 via MediaPipe LLM Inference | 2–4 GB | Loaded on demand, unloaded after 3 idle minutes |
 | Hands | MediaPipe Hand Landmarker | 8 MB | ~5 fps idle scan, full rate once a hand is visible |
 | Voice out | Android TTS (en-IN / hi-IN) | system | |
+| Voice ID | 3D-Speaker CAM++ via sherpa-onnx speaker embeddings | ~28 MB | Optional; runs only after a wake word |
 
 **Without the LLM installed,** the instant fast path still works: call X, X ko call karo, volume,
 pay N here, spending questions, remember, budget, gesture mode, list rules. Anything conditional

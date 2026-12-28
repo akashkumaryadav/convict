@@ -60,7 +60,7 @@ class JarvisService : LifecycleService() {
         g.llm.warmUp("service start")
         speech = SpeechInput(this, g.prefs, keepWarm = true, task = com.skynet.jarvis.core.Resources.TASK_VOICE)
         session = VoiceSession(speech, g.speaker, g.router)
-        wake = WakeWordDetector(this) { onWake("wake word") }
+        wake = WakeWordDetector(this) { audio -> onWake("wake word", audio) }
         // Release the mic during phone calls; resume afterwards.
         calls = CallMonitor(this, g.events) { reconcileWake() }
         calls.start()
@@ -82,7 +82,7 @@ class JarvisService : LifecycleService() {
 
     private fun prepareWake() {
         lifecycleScope.launch {
-            val ok = withContext(Dispatchers.IO) { wake.prepare() }
+            val ok = withContext(Dispatchers.IO) { JarvisApp.graph.voiceId.warm(); wake.prepare() }
             if (ok) {
                 wakeReady = true
                 reconcileWake()
@@ -98,7 +98,8 @@ class JarvisService : LifecycleService() {
     private fun reconcileWake() {
         val inSession = sessions > 0 || VoiceSession.conversationOpen
         val want = wakeReady && !calls.inCall && !inSession && holds.isEmpty() && plan.wakeWord
-        if (want) wake.start() else if (!inSession) wake.stop() // during a session the session owns the mic
+        if (want) { wake.keepAudio = JarvisApp.graph.voiceId.active; wake.start() }
+        else if (!inSession) wake.stop() // during a session the session owns the mic
         val status = when {
             inSession -> return // leave the notification alone mid-conversation
             want -> "Listening for \"Convict\""
@@ -136,16 +137,19 @@ class JarvisService : LifecycleService() {
         }
     }
 
-    private fun onWake(trigger: String) {
+    /** @param wakeAudio the audio around the wake word (FR-41 Voice ID); null for the Talk button. */
+    private fun onWake(trigger: String, wakeAudio: ShortArray? = null) {
         // No-op if already resident; overlaps the load with you speaking. Not while the power policy
         // pauses the model (phone hot / memory short): it then loads only if a command needs it.
         if (plan.allows(com.skynet.jarvis.context.Capability.LLM)) JarvisApp.graph.llm.warmUp(trigger)
         com.skynet.jarvis.agent.LockScreen.onWake(this, trigger) // locked phone: lock-screen panel
         sessions++
         wake.stop() // the session's recognizer needs the mic
+        // FR-41: Everything mode starts the speaker check now, in parallel with the recognizer.
+        val voice = JarvisApp.graph.voiceId.proofFor(wakeAudio, lifecycleScope)
         lifecycleScope.launch {
             try {
-                session.run(trigger)
+                session.run(trigger, voice)
             } finally {
                 sessions--
                 reconcileWake()

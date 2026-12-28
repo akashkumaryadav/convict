@@ -41,8 +41,14 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Audit.expect/unexpect(MICROPHONE, "Wake word") brackets exactly the time the mic is open, and so
  * does a sticky MIC handle in [Resources] (a stop leaves it; the kill switch closes it).
+ *
+ * FR-41: with [keepAudio] on (Voice ID enrolled and not off), every frame read is also copied into a
+ * fixed [PcmRing] (one array copy, no allocation); only a hit takes a snapshot, handed to [onWake]
+ * for the speaker check. The audio stays in memory and is dropped after the check.
  */
-class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit) {
+class WakeWordDetector(private val ctx: Context, private val onWake: (wakeAudio: ShortArray?) -> Unit) {
+    /** Keep the last [SpeakerVerifier.WAKE_AUDIO_MS] of audio for Voice ID. Read when the mic opens. */
+    @Volatile var keepAudio = false
 
     private var model: Model? = null
     private var loop: Loop? = null
@@ -103,6 +109,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
     /** Called on the audio thread when the word was heard. */
     private fun detected(l: Loop, field: String) {
         l.running = false // stop decoding right away; the mic closes when the thread exits
+        val audio = l.ring?.let { it.snapshot(it.capacity).also { _ -> it.clear() } }
         main.post {
             if (loop !== l) return@post
             val now = SystemClock.uptimeMillis()
@@ -111,12 +118,13 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
             Perf.begin("wake word ($field)")
             DebugLog.log("VOICE", "wake word \"$WORD\" heard ($field)")
             stop() // release the mic for the command recognizer
-            onWake()
+            onWake(audio)
         }
     }
 
     private inner class Loop(private val rec: Recognizer) : Thread("wake-word") {
         @Volatile var running = true
+        val ring: PcmRing? = if (keepAudio) PcmRing.forMillis(SpeakerVerifier.WAKE_AUDIO_MS, RATE) else null
 
         @SuppressLint("MissingPermission") // RECORD_AUDIO is checked by the caller's setup flow; failure is handled
         override fun run() {
@@ -135,6 +143,7 @@ class WakeWordDetector(private val ctx: Context, private val onWake: () -> Unit)
                     val n = ar.read(buf, 0, frame)
                     if (n < 0) error("AudioRecord.read = $n")
                     if (n == 0) continue
+                    ring?.write(buf, n)
                     framesTotal.incrementAndGet()
                     when (gate.offer(EnergyGate.levelDb(buf, n))) {
                         EnergyGate.Decision.SKIP -> {

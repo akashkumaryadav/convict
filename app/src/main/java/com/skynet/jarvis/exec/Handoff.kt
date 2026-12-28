@@ -33,6 +33,12 @@ sealed interface Handoff {
         override val hi = "यह स्क्रीन मैं पढ़ नहीं सकता। अब आपकी बारी।"
     }
 
+    /** FR-41: the wake word wasn't said by the enrolled voice. */
+    data object VoiceNotRecognised : Handoff {
+        override val en = "Sorry, I don't recognise your voice, so I won't do that. You can do it on the phone yourself."
+        override val hi = "माफ़ कीजिए, मैं आपकी आवाज़ नहीं पहचान पाया, इसलिए यह नहीं करूँगा। आप इसे फ़ोन पर खुद कर सकते हैं।"
+    }
+
     data class Permission(val permission: String) : Handoff {
         override val en get() = if (permission == ACCESSIBILITY) "Turn on Skynet in Settings → Accessibility, then try again."
             else "Skynet needs the ${permission.substringAfterLast('.').lowercase().replace('_', ' ')} permission. Allow it in Settings."
