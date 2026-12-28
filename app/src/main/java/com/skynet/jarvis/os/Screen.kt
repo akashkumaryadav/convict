@@ -65,7 +65,7 @@ object Screen {
             val secret = SecretFields.isSecret(n.isPassword, n.isEditable, hint, viewId, desc)
             val text = n.text?.toString()?.trim().orEmpty().let { if (secret) SecretFields.mask(it) else it }
             val clickable = n.isClickable && n.isEnabled
-            if (clickable || n.isEditable || n.isScrollable || text.isNotEmpty() || desc.isNotEmpty()) {
+            if (clickable || n.isEditable || n.isScrollable || n.isCheckable || text.isNotEmpty() || desc.isNotEmpty()) {
                 n.getBoundsInScreen(r)
                 nodes += UiNode(
                     i = nodes.size, text = text.take(120), desc = desc.take(120), hint = hint.take(60),
@@ -76,6 +76,7 @@ object Screen {
                     focused = n.isFocused, selected = n.isSelected || n.isChecked,
                     underClickable = underClickable && !clickable,
                     secret = secret,
+                    checkable = n.isCheckable, enabled = n.isEnabled, password = n.isPassword, // WS3: pruner + secret fields
                 )
                 infos += n
             }
@@ -183,7 +184,7 @@ object Screen {
         return ok
     }
 
-    fun preview(text: String) = if (text.length <= 6) "\"${text.take(2)}…\" (${text.length} chars)" else "\"${text.take(6)}…\" (${text.length} chars)"
+    fun preview(text: String) = AgentProtocol.preview(text)
 
     // --- High-level operations, each self-contained and safe to call from any app ---
 

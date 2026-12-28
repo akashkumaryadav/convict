@@ -14,7 +14,8 @@ import com.skynet.jarvis.exec.Untrusted
  * Refused:
  *  - a risky button ([Safety]: send, pay, buy, delete, call…) the goal didn't ask for;
  *  - tapping an element whose own text is an instruction ([Untrusted] flagged it);
- *  - typing text or opening an app that appears only in flagged screen text, not in the goal.
+ *  - typing text or opening an app that appears only in flagged screen text, not in the goal;
+ *  - typing into a secret field (password / OTP / PIN / CVV, [SecretField]) — FR-30, for every goal.
  */
 object AgentGuard {
     sealed interface Verdict {
@@ -46,7 +47,11 @@ object AgentGuard {
                     else -> Verdict.Allow(node)
                 }
             }
-            is AgentOp.Type -> if (onlyFromFlagged(op.text, goal, flagged)) refuse(
+            is AgentOp.Type -> if (ScreenMatcher.typingTarget(snap)?.let(SecretField::isSecret) == true) refuse(
+                "I don't type into password, OTP or PIN fields. Please enter it yourself.",
+                "पासवर्ड, OTP या PIN मैं नहीं भरता। कृपया ख़ुद डालिए।",
+                "Refused to type into a secret field",
+            ) else if (onlyFromFlagged(op.text, goal, flagged)) refuse(
                 "I didn't type that: it came from text on the screen, not from you.",
                 "वह टाइप नहीं किया: वह स्क्रीन के टेक्स्ट से आया था, आपसे नहीं।",
                 "Refused to type text taken from an on-screen instruction",
@@ -68,4 +73,13 @@ object AgentGuard {
         if (v.length < 2 || flagged.isEmpty() || goal.lowercase().contains(v)) return false
         return flagged.any { it.allText.lowercase().contains(v) }
     }
+}
+
+/**
+ * FR-30: a field Skynet must never type into, read out or record. One policy, one place:
+ * [com.skynet.jarvis.safety.SecretFields] (also used by Screen.capture, which sets [UiNode.secret]).
+ */
+object SecretField {
+    fun isSecret(n: UiNode): Boolean =
+        n.secret || com.skynet.jarvis.safety.SecretFields.isSecret(n.password, n.editable, n.hint, n.viewId, n.desc)
 }

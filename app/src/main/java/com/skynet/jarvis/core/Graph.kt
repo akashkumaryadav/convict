@@ -46,7 +46,10 @@ class Graph(context: Context) {
     val memory = Memory(app, db.aliasDao())
     val places = Places(app, db.placeDao())
     val speaker = Speaker(app, prefs)
-    val llm = LlmBrain(app, scope)
+    val llm = LlmBrain(app, scope).also {
+        // FR-38: image input only for a Gemma 3n model and only when the owner turned icon descriptions on.
+        it.visionWanted = prefs.agentVision && com.skynet.jarvis.vision.VisionGate.isVisionModel(prefs.llmName)
+    }
 
     val ruleStore = RuleStore(db.ruleDao())
     val scheduler = Scheduler(app)

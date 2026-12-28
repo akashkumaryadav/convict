@@ -186,12 +186,15 @@ class TaskTracker {
         }
     }
 
-    /** ScreenAgent's open-ended (model-driven) steps: appended as they happen. Returns the step index. */
-    fun addStep(label: String): Int {
+    /**
+     * ScreenAgent's open-ended (model-driven) steps: appended as they happen (RUNNING), or its plan's
+     * subgoals up front (PENDING, FR-36). Returns the step index.
+     */
+    fun addStep(label: String, state: StepState = StepState.RUNNING): Int {
         var idx = -1
         mutateActive { t ->
             idx = t.steps.size
-            t.copy(steps = t.steps + TaskStep(label, StepState.RUNNING))
+            t.copy(steps = t.steps + TaskStep(label, state))
         }
         return idx
     }
