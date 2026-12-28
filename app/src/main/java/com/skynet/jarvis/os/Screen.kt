@@ -14,6 +14,8 @@ import com.skynet.jarvis.actions.JarvisAccessibilityService
 import com.skynet.jarvis.audit.Audit
 import com.skynet.jarvis.audit.Category
 import com.skynet.jarvis.core.DebugLog
+import com.skynet.jarvis.ui.cursor.ActKind
+import com.skynet.jarvis.ui.cursor.ActionVisualizer
 import kotlinx.coroutines.delay
 
 /**
@@ -122,22 +124,36 @@ object Screen {
         }
     }
 
+    /** FR-31/32: the agent cursor and the takeover checkpoint, around every act below (set by the Graph). */
+    @Volatile var visualizer: ActionVisualizer = ActionVisualizer.None
+
+    private suspend inline fun acting(n: UiNode?, label: String, kind: ActKind, act: () -> Boolean): Boolean {
+        visualizer.before(n?.let { Rect(it.l, it.t, it.r, it.b) }, label, kind)
+        var ok = false
+        try { ok = act() } finally { visualizer.after(ok) }
+        return ok
+    }
+
     /** Click via the accessibility action (node or clickable ancestor), else a synthetic tap at its centre. */
-    fun click(c: Capture, n: UiNode): Boolean {
+    suspend fun click(c: Capture, n: UiNode): Boolean {
         val svc = service()
-        val ok = svc.click(c.info(n)) || (n.area > 0 && svc.tapAt((n.l + n.r) / 2f, (n.t + n.b) / 2f))
+        val ok = acting(n, "Tapping “${n.label.ifBlank { n.viewId }.take(24)}”", ActKind.TAP) {
+            svc.click(c.info(n)) || (n.area > 0 && svc.tapAt((n.l + n.r) / 2f, (n.t + n.b) / 2f))
+        }
         Audit.record(Category.ACCESSIBILITY, "Tapped \"${n.label.ifBlank { n.viewId }.take(40)}\"", c.snap.pkg, dedupeMs = 0)
         DebugLog.log("SCREEN", "tap #${n.i} \"${n.label.take(40)}\" → $ok")
         return ok
     }
 
     /** Puts [text] into an editable node (focus, then ACTION_SET_TEXT). */
-    fun setText(c: Capture, n: UiNode, text: String): Boolean {
+    suspend fun setText(c: Capture, n: UiNode, text: String): Boolean {
         val info = c.info(n)
-        info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        if (!info.isFocused) info.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        val ok = info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val ok = acting(n, "Typing", ActKind.TYPE) {
+            info.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            if (!info.isFocused) info.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            info.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        }
         // Typed text is private: log only a short preview.
         Audit.record(Category.ACCESSIBILITY, "Typed text", "${preview(text)} into ${c.snap.pkg}", dedupeMs = 0)
         DebugLog.log("SCREEN", "type ${preview(text)} into #${n.i} → $ok")
@@ -145,8 +161,8 @@ object Screen {
     }
 
     /** Presses the keyboard's action key (Search / Go / Enter) on the field. */
-    fun submit(c: Capture, n: UiNode): Boolean {
-        val ok = c.info(n).performAction(AccessibilityAction.ACTION_IME_ENTER.id)
+    suspend fun submit(c: Capture, n: UiNode): Boolean {
+        val ok = acting(n, "Pressing enter", ActKind.SUBMIT) { c.info(n).performAction(AccessibilityAction.ACTION_IME_ENTER.id) }
         DebugLog.log("SCREEN", "submit #${n.i} → $ok")
         return ok
     }
@@ -185,25 +201,24 @@ object Screen {
     }
 
     /** direction: down (see more below) | up | left | right. Uses the list's scroll action, else a swipe. */
-    fun scroll(direction: String): Boolean {
+    suspend fun scroll(direction: String): Boolean {
         val svc = service()
         val dir = direction.lowercase()
         val cap = capture()
         val list = cap?.let { ScreenMatcher.mainScrollable(it.snap) }
-        if (list != null && (dir == "down" || dir == "up")) {
+        val kind = when (dir) { "up" -> ActKind.SCROLL_UP; "left" -> ActKind.SCROLL_LEFT; "right" -> ActKind.SCROLL_RIGHT; else -> ActKind.SCROLL_DOWN }
+        return acting(list, "Scrolling $dir", kind) {
             val action = if (dir == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            if (cap.info(list).performAction(action)) {
+            if (list != null && (dir == "down" || dir == "up") && cap.info(list).performAction(action)) {
                 Audit.record(Category.ACCESSIBILITY, "Scrolled $dir", cap.snap.pkg, dedupeMs = 2_000)
-                return true
+            } else when (dir) {
+                "up" -> svc.swipe(0.5f, 0.30f, 0.5f, 0.75f, 300)
+                "left" -> svc.swipe(0.85f, 0.5f, 0.15f, 0.5f, 250)
+                "right" -> svc.swipe(0.15f, 0.5f, 0.85f, 0.5f, 250)
+                else -> svc.swipe(0.5f, 0.75f, 0.5f, 0.30f, 300)
             }
+            true
         }
-        when (dir) {
-            "up" -> svc.swipe(0.5f, 0.30f, 0.5f, 0.75f, 300)
-            "left" -> svc.swipe(0.85f, 0.5f, 0.15f, 0.5f, 250)
-            "right" -> svc.swipe(0.15f, 0.5f, 0.85f, 0.5f, 250)
-            else -> svc.swipe(0.5f, 0.75f, 0.5f, 0.30f, 300)
-        }
-        return true
     }
 
     /**

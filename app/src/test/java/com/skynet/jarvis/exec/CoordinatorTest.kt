@@ -5,6 +5,7 @@
 package com.skynet.jarvis.exec
 
 import com.skynet.jarvis.actions.ActionContext
+import com.skynet.jarvis.agent.Confirmation
 import com.skynet.jarvis.agent.Phase
 import com.skynet.jarvis.agent.StepState
 import com.skynet.jarvis.agent.TaskTracker
@@ -16,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -365,5 +367,137 @@ class CoordinatorTest {
         assertEquals(2, learned.size)
         run(req(Source.RULE, Action.Volume(1)))
         assertEquals(2, learned.size)
+    }
+
+    // ── FR-32: touch to take over ──
+
+    private val goal = Action.ScreenAct("in youtube search lofi and tap the first video")
+
+    private suspend fun awaitYourTurn(): Confirmation {
+        while (tracker.current?.confirmation == null) yield()
+        return tracker.current!!.confirmation!!
+    }
+
+    @Test fun takeoverPausesBeforeTheNextStep_andResumeContinues() = runBlocking {
+        exec.script = { _, n -> if (n == 1) assertTrue(c.takeover()); null }
+        val r = async { c.run(req(Source.VOICE, goal)) }
+        val q = awaitYourTurn()
+        assertEquals(1, exec.ran.size)
+        assertEquals("Resume", q.confirmLabel); assertEquals("Stop", q.cancelLabel)
+        assertEquals(Phase.YOUR_TURN, tracker.current!!.phase)
+        assertFalse("already paused", c.takeover())
+        assertTrue(c.resume())
+        assertEquals(ReceiptStatus.COMPLETED, withTimeout(5_000) { r.await() }.status)
+        assertEquals(2, exec.ran.size) // search lofi in YouTube, tap the first video
+    }
+
+    @Test fun stopOnTheTakeoverCardStops() = runBlocking {
+        exec.script = { _, n -> if (n == 1) c.takeover(); null }
+        val r = async { c.run(req(Source.VOICE, goal)) }
+        val q = awaitYourTurn()
+        tracker.resolve(q.id, false)
+        assertEquals(ReceiptStatus.STOPPED, withTimeout(5_000) { r.await() }.status)
+        assertEquals(1, exec.ran.size)
+        assertEquals(ReceiptStatus.STOPPED, receipts.recent().first().status)
+    }
+
+    @Test fun aTouchMidStepPausesAtTheNextScreenAct() = runBlocking {
+        // ScreenAgent's model loop is one step for the Coordinator: Screen's visualiser calls checkpoint() before each act.
+        var acted = 0
+        exec.script = { _, n -> if (n == 1) { c.takeover(); c.checkpoint(); acted++ }; null }
+        val r = async { c.run(req(Source.VOICE, goal)) }
+        awaitYourTurn()
+        assertEquals("paused before acting", 0, acted)
+        c.resume()
+        assertEquals(ReceiptStatus.COMPLETED, withTimeout(5_000) { r.await() }.status)
+        assertEquals(1, acted)
+    }
+
+    @Test fun takeoverOnlyDuringAScreenSession() {
+        assertFalse(c.takeover())
+        exec.script = { _, _ -> assertFalse(c.takeover()); null }
+        assertEquals(ReceiptStatus.COMPLETED, run(req(Source.VOICE, Action.Volume(1))).status)
+        assertFalse(c.sessionActive)
+        assertFalse(c.resume())
+    }
+
+    @Test fun touchesWeDispatchedOurselvesAreNotTheUsers() {
+        val clock = FakeClock(10_000)
+        val own = SelfTouches(clock::now)
+        assertTrue(own.isUser())
+        own.dispatched(durationMs = 60)
+        assertFalse(own.isUser())
+        clock.t += 60 + SelfTouches.MARGIN_MS - 1
+        assertFalse(own.isUser())
+        clock.t += 2
+        assertTrue(own.isUser())
+        own.dispatched(300); own.dispatched(50) // a shorter one doesn't shorten the window
+        clock.t += 200
+        assertFalse(own.isUser())
+    }
+
+    @Test fun sessionHooksWrapScreenSessionsOnly() {
+        val log = mutableListOf<String>()
+        c.sessionHooks = object : SessionHooks {
+            override fun started() { log += "start" }
+            override fun ended() { log += "end" }
+        }
+        run(req(Source.VOICE, Action.Volume(1)))
+        assertTrue(log.isEmpty())
+        exec.script = { _, _ -> assertTrue(c.sessionActive); null }
+        run(req(Source.VOICE, goal))
+        assertEquals(listOf("start", "end"), log)
+        assertFalse(c.sessionActive)
+    }
+
+    // ── FR-33: auto-off ──
+
+    /** [advance]: the watchdog's wait moves the fake clock (nothing else would); else it waits for the test to move it. */
+    private fun idleCoordinator(advance: Boolean = true) = Coordinator(
+        executor = exec, probe = probe, tracker = tracker, receipts = receipts, clock = clock,
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        idleSleep = { ms -> if (advance) clock.sleep(ms) else { val until = clock.t + ms; while (clock.t < until) yield() } },
+    )
+
+    @Test fun sessionEndsAfterFiveMinutesWithoutProgress() {
+        val c2 = idleCoordinator()
+        var released = 0
+        c2.addStopHook { released++ }
+        exec.script = { s, _ -> if (s is Step.Screen) awaitCancellation() else null }
+        val r = runBlocking { withTimeout(5_000) { c2.run(req(Source.VOICE, goal)) } }
+        assertEquals(ReceiptStatus.STOPPED, r.status)
+        assertEquals(SessionEnd.NO_PROGRESS.en, r.reply)
+        assertTrue("waited 5 min of fake time", clock.now() >= Coordinator.SESSION_IDLE_MS)
+        assertEquals("resources released", 1, released)
+        assertEquals(ReceiptStatus.STOPPED, receipts.recent().first().status)
+        assertEquals(SessionEnd.NO_PROGRESS.en, tracker.current?.reply)
+        assertFalse(c2.sessionActive)
+    }
+
+    @Test fun progressKeepsTheSessionAlive() {
+        val c2 = idleCoordinator(advance = false)
+        exec.script = { s, n ->
+            if (s is Step.Screen && n == 2) repeat(3) { clock.t += 4 * 60_000; c2.progress(); yield() }
+            null
+        }
+        assertEquals(ReceiptStatus.COMPLETED, runBlocking { withTimeout(5_000) { c2.run(req(Source.VOICE, goal)) } }.status)
+    }
+
+    @Test fun screenOffEndsTheSession() {
+        exec.script = { _, n -> if (n == 2) { assertTrue(c.endSession(SessionEnd.SCREEN_OFF)); awaitCancellation() }; null }
+        val r = run(req(Source.VOICE, goal))
+        assertEquals(ReceiptStatus.STOPPED, r.status)
+        assertEquals(SessionEnd.SCREEN_OFF.en, r.reply)
+        assertEquals(2, exec.ran.size)
+        assertFalse(c.endSession(SessionEnd.SCREEN_OFF)) // nothing running any more
+    }
+
+    @Test fun pausedTooLongAlsoEnds() {
+        val c2 = idleCoordinator()
+        exec.script = { _, n -> if (n == 1) c2.takeover(); null }
+        val r = runBlocking { withTimeout(5_000) { c2.run(req(Source.VOICE, goal)) } }
+        assertEquals(ReceiptStatus.STOPPED, r.status)
+        assertEquals(SessionEnd.NO_PROGRESS.en, r.reply)
+        assertEquals(1, exec.ran.size)
     }
 }

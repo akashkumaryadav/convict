@@ -99,6 +99,9 @@ class Coordinator(
     private val planner: Planner = Planner(),
     private val retry: RetryPolicy = RetryPolicy(),
     private val wallClock: () -> Long = System::currentTimeMillis,
+    /** FR-33: how a session's no-progress watchdog waits (a fake in tests). */
+    private val idleSleep: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    private val sessionIdleMs: Long = SESSION_IDLE_MS,
 ) {
     private val preflight = Preflight(probe)
     private val verifier = Verifier(probe, clock)
@@ -116,12 +119,85 @@ class Coordinator(
         lateinit var job: Deferred<RunResult>
         @Volatile var running = false
         @Volatile var waitingForUser = false
+        /** Set when the session ended by itself (FR-33): the reply says why. */
+        @Volatile var ended: SessionEnd? = null
+    }
+
+    /** The request driving the screen right now (FR-32, FR-33). */
+    private class Session(val me: Active) {
+        @Volatile var paused = false
+        @Volatile var lastProgress = 0L
     }
 
     private val queue = Mutex() // fair: requests run in arrival order
     private val active = CopyOnWriteArrayList<Active>()
     private val stopHooks = CopyOnWriteArrayList<() -> Unit>()
     @Volatile private var haltedUntil = Long.MIN_VALUE
+    @Volatile private var session: Session? = null
+
+    /** Touch watcher + screen-off receiver, only while a session runs (FR-32, FR-33). */
+    @Volatile var sessionHooks: SessionHooks = SessionHooks.None
+
+    /** A request is driving the screen. */
+    val sessionActive: Boolean get() = session != null
+
+    /**
+     * FR-32: the user touched the screen while the agent works. The session pauses before its next
+     * step or screen act and the card says "Your turn" with Resume / Stop. False if no session is
+     * running, it already waits for the user, or it is already paused.
+     */
+    fun takeover(): Boolean {
+        val s = session ?: return false
+        if (s.paused || s.me.waitingForUser) return false
+        s.paused = true
+        trace(TraceEvent(s.me.req.id, s.me.req.source, "takeover", label = s.me.req.title, outcome = "you touched the screen: paused"))
+        return true
+    }
+
+    /** Resume after a [takeover] (the card's Resume does the same). */
+    fun resume(): Boolean {
+        val s = session ?: return false
+        if (!s.paused) return false
+        val c = tracker.current?.confirmation ?: return false
+        return tracker.resolve(c.id, true)
+    }
+
+    /** FR-33: the session made progress (a step finished, a screen act). Resets the idle watchdog. */
+    fun progress() { session?.lastProgress = clock.now() }
+
+    /**
+     * Before every step and every screen act (Screen's visualiser calls it): counts as progress and,
+     * after a [takeover], waits for Resume. Stop cancels the request. No-op outside a session.
+     */
+    suspend fun checkpoint() {
+        val s = session ?: return
+        progress()
+        if (!s.paused) return
+        val lang = s.me.req.lang
+        val resumed = try {
+            tracker.confirm(Lang.t(lang, "You touched the screen, so I paused. Your turn.", "आपने स्क्रीन छुई, इसलिए मैं रुक गया। अब आपकी बारी।"),
+                Lang.t(lang, "Resume", "जारी रखें"), Lang.t(lang, "Stop", "रोकें"), voice = null)
+        } finally { s.paused = false }
+        if (!resumed) {
+            stopAll()
+            throw CancellationException("stopped after a takeover")
+        }
+        tracker.resumed()
+        progress()
+    }
+
+    /** FR-33: end the running session (screen off / locked). False if none is running. */
+    fun endSession(reason: SessionEnd): Boolean {
+        val s = session ?: return false
+        if (s.me.ended != null) return false
+        s.me.ended = reason
+        trace(TraceEvent(s.me.req.id, s.me.req.source, "session_end", label = s.me.req.title, outcome = reason.name))
+        s.me.job.cancel()
+        releaseResources()
+        return true
+    }
+
+    private fun releaseResources() = stopHooks.forEach { runCatching { it() } }
 
     /** Called by [stopAll] (release the mic, camera, audio focus, model…). */
     fun addStopHook(hook: () -> Unit) { stopHooks += hook }
@@ -148,7 +224,8 @@ class Coordinator(
                     ledger.finish(req.id)
                     record(req, emptyList(), ReceiptStatus.STOPPED, null, null, wallClock())
                 }
-                RunResult(ReceiptStatus.STOPPED, Replies.p.cancelled(req.lang), null)
+                val why = me.ended?.let { Lang.t(req.lang, it.en, it.hi) }
+                RunResult(ReceiptStatus.STOPPED, why ?: Replies.p.cancelled(req.lang), why)
             } finally {
                 active -= me
             }
@@ -189,7 +266,7 @@ class Coordinator(
         val jobs = active.toList()
         jobs.forEach { it.job.cancel() }
         if (jobs.isNotEmpty() || tracker.current?.confirmation != null) tracker.cancel()
-        stopHooks.forEach { runCatching { it() } }
+        releaseResources()
         trace(TraceEvent(null, null, "stop", outcome = "${jobs.size} request(s) cancelled"))
         return jobs.size
     }
@@ -238,12 +315,14 @@ class Coordinator(
                     saver.save(rule)
                     return finish(ReceiptStatus.COMPLETED, Replies.p.saved(lang, Describe.rule(rule)), null)
                 }
-                return runSteps()
+                return if (steps.any { drivesScreen(it.step) }) inSession { runSteps() } else runSteps()
             } catch (e: CancellationException) {
                 tracker.setCanceller(null)
                 tracker.cancel(taskId) // only this request's card: a newer voice turn may be on screen
+                val why = me.ended?.let { Lang.t(lang, it.en, it.hi) }
+                if (why != null) tracker.finish(why, ok = false) // the cancelled card says why
                 ledger.finish(req.id)
-                record(req, receipts(), ReceiptStatus.STOPPED, null, Replies.p.cancelled(lang), startedAt)
+                record(req, receipts(), ReceiptStatus.STOPPED, null, why ?: Replies.p.cancelled(lang), startedAt)
                 throw e
             } finally {
                 tracker.setCanceller(null)
@@ -266,6 +345,7 @@ class Coordinator(
                         "यह करते समय मैं रुक गया था, इसलिए दोबारा नहीं करूँगा। कृपया देख लें कि हो गया या नहीं।"), Failure.PERMANENT))
                 }
                 tracker.stepRunning(i)
+                checkpoint()
                 if (s.risk.needsReview && !reviewed && !review()) return declined()
                 gate(s)?.let { return handedOff(it, i) }
 
@@ -280,6 +360,7 @@ class Coordinator(
                 }
                 ledger.done(req.id, i)
                 tracker.stepDone(i)
+                progress()
                 a.spoken?.let { spoken[s.actionIndex] = it }
                 stepReceipts[i] = a.receipt(s)
                 inApp = s.opensApp ?: inApp.takeUnless { leavesApp(s) }
@@ -288,6 +369,28 @@ class Coordinator(
             }
             val said = spoken.values.distinct().joinToString(" ").ifBlank { null }
             return finish(ReceiptStatus.COMPLETED, said ?: Replies.p.ack(rule.actions, lang), said)
+        }
+
+        /**
+         * FR-32/33: runs [block] as the agent session — the hooks arm the touch watcher and the
+         * screen-off receiver; a watchdog ends it after [sessionIdleMs] without [progress].
+         */
+        private suspend fun inSession(block: suspend () -> RunResult): RunResult = coroutineScope {
+            val s = Session(me).also { it.lastProgress = clock.now() }
+            session = s
+            runCatching { sessionHooks.started() }
+            val dog = launch {
+                while (true) {
+                    val idle = clock.now() - s.lastProgress
+                    if (idle >= sessionIdleMs) { endSession(SessionEnd.NO_PROGRESS); break }
+                    idleSleep(sessionIdleMs - idle)
+                }
+            }
+            try { block() } finally {
+                dog.cancel()
+                if (session === s) session = null
+                runCatching { sessionHooks.ended() }
+            }
         }
 
         /** Preflight until it says go (re-opening the app or waiting for an unlock), or a handoff. */
@@ -378,6 +481,11 @@ class Coordinator(
             val action = rule.actions[k]
             runCatching { req.onStepDone?.invoke(action) }
             if (req.learn) runCatching { onExecuted?.invoke(action) }
+        }
+
+        private fun drivesScreen(st: Step): Boolean = when (st) {
+            is Step.Do -> st.action is Action.ScreenAct || st.action is Action.Tap || st.action is Action.TypeText || st.action is Action.Scroll
+            is Step.Screen, is Step.ModelGoal -> true
         }
 
         private fun leavesApp(s: PlannedStep): Boolean = when (val st = s.step) {
@@ -488,5 +596,7 @@ class Coordinator(
     companion object {
         /** After a stop, fast gesture actions still in flight are dropped for this long. */
         const val HALT_MS = 1_000L
+        /** FR-33: an agent session with no progress for this long ends by itself. */
+        const val SESSION_IDLE_MS = 5 * 60_000L
     }
 }
