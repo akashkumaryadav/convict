@@ -138,7 +138,7 @@ class AppControl(private val ctx: Context, val apps: AppIndex, val device: Devic
         if (Screen.type(text, submit)) Outcome.ok(Replies.p.typed("en", submit), Replies.p.typed("hi", submit))
         else Outcome.fail("There's no text field on the screen.", "स्क्रीन पर लिखने की जगह नहीं है।")
 
-    fun scroll(direction: String): Outcome {
+    suspend fun scroll(direction: String): Outcome {
         Screen.scroll(direction)
         return Outcome(true, "", "")
     }

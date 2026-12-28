@@ -213,6 +213,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("task_card", true)
         set(v) = sp.edit().putBoolean("task_card", v).apply()
 
+    /** FR-31: the agent cursor glides to each target before Skynet taps, types or scrolls. */
+    var agentCursor: Boolean
+        get() = sp.getBoolean("agent_cursor", true)
+        set(v) = sp.edit().putBoolean("agent_cursor", v).apply()
+
     /** Wake word / Talk while locked: show the lock-screen panel (sensitive commands still ask you to unlock). */
     var lockScreenPanel: Boolean
         get() = sp.getBoolean("lock_screen_panel", true)

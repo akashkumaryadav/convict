@@ -22,6 +22,8 @@ enum class ResKind(val budgetMs: Long?) {
     SENSOR(null),
     /** A short-lived watcher that polls the system (banking mode's usage-events poll, ≤1 Hz, ≤30 min). */
     POLLER(31 * 60_000L),
+    /** An overlay window held for a task (the agent session's touch watch). */
+    OVERLAY(10 * 60_000L),
 }
 
 /**
