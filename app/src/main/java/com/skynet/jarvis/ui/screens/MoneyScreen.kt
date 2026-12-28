@@ -4,6 +4,8 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.emptyState
 import android.text.InputType
 import android.widget.LinearLayout
 import com.skynet.jarvis.ui.MainActivity
@@ -87,17 +89,17 @@ class MoneyScreen(host: MainActivity) : Screen(host) {
 
         card {
             label("Transactions")
-            if (txns.isEmpty()) muted("Nothing yet. Payments appear here as bank SMS / UPI alerts arrive.")
+            if (txns.isEmpty()) emptyState("Nothing yet. Payments appear here as bank SMS / UPI alerts arrive.")
             val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
             txns.take(25).forEach { t ->
                 val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
                 val left = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-                left.text(t.merchant, 14f, Neo.TEXT, Neo.medium, bottomDp = 0)
-                left.text("${t.category} · ${fmt.format(Date(t.timestamp))}", 12f, Neo.MUTED, bottomDp = 0)
+                left.text(t.merchant, Type.BODY, Neo.TEXT, Neo.medium, bottomDp = 0)
+                left.text("${t.category} · ${fmt.format(Date(t.timestamp))}", Type.CAPTION, Neo.MUTED, bottomDp = 0)
                 row.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(android.widget.TextView(context).apply {
                     text = (if (t.isDebit) "−" else "+ received ") + Neo.rupees(t.amount)
-                    setTextColor(Neo.TEXT); textSize = 14f; typeface = Neo.bold
+                    setTextColor(Neo.TEXT); textSize = Type.BODY; typeface = Neo.bold
                 })
                 add(row, 12)
             }

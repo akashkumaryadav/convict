@@ -4,6 +4,9 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.emptyState
+import com.skynet.jarvis.ui.neo.pagedList
 import android.view.View
 import android.widget.LinearLayout
 import com.skynet.jarvis.audit.Audit
@@ -63,7 +66,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
     /** A row: title, subtitle, then its action chips; divider below. */
     private fun LinearLayout.item(title: String, subtitle: String?, actions: List<Pair<String, (View) -> Unit>>): View =
         column {
-            text(title, 15f, Neo.TEXT, Neo.medium, bottomDp = 2)
+            text(title, Type.LEAD, Neo.TEXT, Neo.medium, bottomDp = 2)
             subtitle?.let { muted(it, 6) }
             val me = this
             chips(actions.map { it.first }, selected = -1) { i -> actions[i].second(me) }
@@ -82,7 +85,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
             scope.launch {
                 val all = m.aliases()
                 list.removeAllViews()
-                if (all.isEmpty()) list.muted("None saved. Add them in Setup → People.")
+                if (all.isEmpty()) list.emptyState("None saved. Add them in Setup → People.")
                 all.forEach { a ->
                     list.item("${a.alias}  →  ${a.displayName}", "number ending ${a.phone.filter(Char::isDigit).takeLast(4)}", listOf(
                         "Change contact" to { _ ->
@@ -110,7 +113,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
             scope.launch {
                 val all = m.places()
                 list.removeAllViews()
-                if (all.isEmpty()) list.muted("None saved. Add them in Setup → Places.")
+                if (all.isEmpty()) list.emptyState("None saved. Add them in Setup → Places.")
                 all.forEach { p ->
                     list.item(p.name, p.upiId?.let { "UPI $it" + (p.payeeName?.let { n -> " · $n" } ?: "") } ?: "No UPI ID", listOf(
                         "Rename" to { _ ->
@@ -144,7 +147,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
         muted("Pause, preview or delete. Create and edit them on the Rules tab.", 10)
         val list = column().apply { smoothList() }
         val rows = KeyedRows<Rule>(list, { it.id }) { r -> ruleRow(list, r) }
-        val empty = muted("None yet.")
+        val empty = emptyState("None yet.")
         scope.launch {
             m.rules.observe().collect { all ->
                 rows.submit(all)
@@ -157,7 +160,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
     private fun ruleRow(list: LinearLayout, r: Rule): View = detachedRow(host) {
         column {
             val kind = if (r.trigger is Trigger.Phrase) "Routine" else "Automation"
-            label("$kind${if (r.enabled) "" else " · paused"}", if (r.enabled) Neo.MUTED else Neo.FAINT, bottomDp = 2)
+            label("$kind${if (r.enabled) "" else " · paused"}", if (r.enabled) Neo.MUTED else Neo.SUBTLE, bottomDp = 2)
             text(if (r.trigger is Trigger.Phrase) "“${RuleControl.name(r)}”" else Describe.rule(r), 15f,
                 if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.medium, bottomDp = 6)
             ruleControls(this, list, this, r)
@@ -172,15 +175,12 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
         muted("Things Skynet learned to do in your apps, from a finished task or from “watch me”. They replay " +
             "without the AI, each step checked; if the screen changed, the AI takes over from there. Passwords " +
             "and what you typed are never stored.", 10)
-        val list = column().apply { smoothList() }
-        fun refresh(all: Map<String, List<com.skynet.jarvis.skills.Skill>>) {
-            list.removeAllViews()
-            if (all.isEmpty()) list.muted("None yet. Say “watch me”, do something once, then say “done”.")
-            all.forEach { (app, skills) ->
-                list.label(app, Neo.ACCENT, bottomDp = 4)
-                skills.forEach { s -> skillRow(list, s) }
-            }
+        // FR-42: skills can grow; built a page at a time (app headings count as rows).
+        val render = pagedList<Any>(pageSize = 15, empty = "None yet. Say “watch me”, do something once, then say “done”.") { item ->
+            if (item is String) label(item, Neo.ACCENT, bottomDp = 4) else skillRow(this, item as com.skynet.jarvis.skills.Skill)
         }
+        fun refresh(all: Map<String, List<com.skynet.jarvis.skills.Skill>>) =
+            render(all.flatMap { (app, skills) -> listOf<Any>(app) + skills })
         scope.launch { m.skills?.store?.skills?.collect { refresh(m.skillsByApp()) } ?: refresh(emptyMap()) }
     }
 
@@ -233,19 +233,17 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
     private fun access(root: LinearLayout) = root.card {
         label("Access history")
         muted("Each time Skynet touched your data. Delete single entries or all of it. Kept 90 days.", 10)
-        val list = column().apply { smoothList() }
-        if (!Audit.ready) list.muted("Not available yet.")
-        else scope.launch {
-            Audit.dao().observe(40).collect { entries ->
-                list.removeAllViews()
-                if (entries.isEmpty()) list.muted("Nothing recorded.")
-                entries.forEach { e ->
-                    val cat = runCatching { Category.valueOf(e.category) }.getOrDefault(Category.OTHER)
-                    list.item(e.what + (e.detail?.let { " — $it" } ?: ""), "${cat.label} · ${stamp.format(Date(e.time))}", listOf(
-                        "Delete" to { row -> ask("Delete this entry?", e.what) { list.removeAnimated(row); scope.launch { m.deleteAccess(e.id) } } },
-                    ))
-                }
+        if (!Audit.ready) emptyState("Not available yet.")
+        else {
+            // FR-42: up to 200 entries, built 15 at a time.
+            val render = pagedList<com.skynet.jarvis.audit.AuditEntry>(pageSize = 15, empty = "Nothing recorded.") { e ->
+                val list = this
+                val cat = runCatching { Category.valueOf(e.category) }.getOrDefault(Category.OTHER)
+                item(e.what + (e.detail?.let { " — $it" } ?: ""), "${cat.label} · ${stamp.format(Date(e.time))}", listOf(
+                    "Delete" to { row -> ask("Delete this entry?", e.what) { list.removeAnimated(row); scope.launch { m.deleteAccess(e.id) } } },
+                ))
             }
+            scope.launch { Audit.dao().observe(200).collect { render(it) } }
         }
         pop("Clear access history", Style.SECONDARY, compact = true, bottomDp = 0) {
             ask("Clear the whole access history?", "Deletes every entry. New accesses are still recorded.") { scope.launch { m.clearAccess() } }
@@ -258,23 +256,19 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
         label("Learned habits")
         muted("What Skynet noted to suggest things (commands you gave it, routines you said, events like arriving home). " +
             "Message text, typing and payments are never noted.", 10)
-        val list = column().apply { smoothList() }
+        // FR-42: a page at a time; older entries are one "Show more" away (they used to be unreachable past 40).
+        val render = pagedList<com.skynet.jarvis.suggest.LogEntry>(pageSize = 20, empty = "Nothing learned yet.") { e ->
+            val list = this
+            item(MemoryStore.habitLabel(e), stamp.format(Date(e.t)), listOf(
+                "Delete" to { row ->
+                    ask("Forget this?", MemoryStore.habitLabel(e)) {
+                        list.removeAnimated(row); scope.launch(Dispatchers.IO) { m.deleteHabit(e) }
+                    }
+                },
+            ))
+        }
         fun refresh() {
-            scope.launch {
-                val all = withContext(Dispatchers.IO) { m.habits() }
-                list.removeAllViews()
-                if (all.isEmpty()) list.muted("Nothing learned yet.")
-                all.take(40).forEach { e ->
-                    list.item(MemoryStore.habitLabel(e), stamp.format(Date(e.t)), listOf(
-                        "Delete" to { row ->
-                            ask("Forget this?", MemoryStore.habitLabel(e)) {
-                                list.removeAnimated(row); scope.launch(Dispatchers.IO) { m.deleteHabit(e) }
-                            }
-                        },
-                    ))
-                }
-                if (all.size > 40) list.muted("…and ${all.size - 40} older entries.")
-            }
+            scope.launch { render(withContext(Dispatchers.IO) { m.habits() }) }
         }
         refresh()
         val blocked = SuggestionEngine.neverCount()

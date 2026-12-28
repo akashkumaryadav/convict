@@ -8,6 +8,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -15,40 +16,49 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import com.skynet.jarvis.ui.neo.Tokens.Space
+import com.skynet.jarvis.ui.neo.Tokens.Type
 
 /**
- * Skynet's design tokens — a dark, high-contrast "neo-pop" language:
+ * Skynet's design language on Android views — a dark, high-contrast "neo-pop" style:
  * near-black canvas, sharp-cornered cards with hairline borders, condensed uppercase
  * headings with wide tracking, and 3D pop buttons (see [NeoPopButton]).
  *
- * Data colors follow the dataviz rules: one validated blue for marks (passes the dark
- * lightness band + 3:1 on SURFACE), status colors reserved and always paired with an icon
- * + label, and all text in text inks — never the series color.
+ * Every value comes from [Tokens] (FR-44: one token set, JVM-tested for contrast and grid).
+ * Data colors follow the dataviz rules: one validated blue for marks, status colors reserved and
+ * always paired with an icon + label, and text in text inks.
  */
 object Neo {
     // Surfaces & ink
-    val BG = Color.parseColor("#0D0D0D")
-    val SURFACE = Color.parseColor("#161616")
-    val SURFACE_2 = Color.parseColor("#1F1F1F")
-    val STROKE = Color.parseColor("#2B2B2B")
-    val TEXT = Color.parseColor("#F2F2F2")
-    val MUTED = Color.parseColor("#9A9A9A")
-    val FAINT = Color.parseColor("#5E5E5E")
+    const val BG = Tokens.Surface.BG
+    const val SURFACE = Tokens.Surface.SURFACE
+    const val SURFACE_2 = Tokens.Surface.SURFACE_2
+    const val STROKE = Tokens.Surface.STROKE
+    const val TEXT = Tokens.Ink.TEXT
+    const val MUTED = Tokens.Ink.MUTED
+    /** Quieter text (hints, footers, unselected tabs); still ≥ 4.5:1. */
+    const val SUBTLE = Tokens.Ink.SUBTLE
+    /** Decoration only — hairlines, pending glyphs, disabled. Never text. */
+    const val FAINT = Tokens.Ink.FAINT
+    /** Red for text (CRIT is for marks beside a glyph). */
+    const val CRIT_TEXT = Tokens.Ink.CRIT_TEXT
 
-    // Brand accent (buttons, selection) — not used for data marks (too light for the dark band).
-    val ACCENT = Color.parseColor("#E5FE40")
-    val ACCENT_RIGHT = Color.parseColor("#B9CF2B")
-    val ACCENT_BOTTOM = Color.parseColor("#869818")
+    // Brand accent (buttons, selection) — not used for data marks.
+    const val ACCENT = Tokens.Accent.FACE
+    const val ACCENT_RIGHT = Tokens.Accent.RIGHT
+    const val ACCENT_BOTTOM = Tokens.Accent.BOTTOM
 
-    // Data + status (validated: node validate_palette.js "#338ced" --mode dark --surface "#161616")
-    val DATA = Color.parseColor("#338CED")
-    val GOOD = Color.parseColor("#0AAC23")
-    val WARN = Color.parseColor("#FBB315")
-    val SERIOUS = Color.parseColor("#F18A59")
-    val CRIT = Color.parseColor("#DC3C3D")
+    // Data + status
+    const val DATA = Tokens.Status.DATA
+    const val GOOD = Tokens.Status.GOOD
+    const val WARN = Tokens.Status.WARN
+    const val SERIOUS = Tokens.Status.SERIOUS
+    const val CRIT = Tokens.Status.CRIT
 
     val heading: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     val bold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -69,10 +79,13 @@ object Neo {
         )
     }
 
-    fun box(fill: Int, stroke: Int? = STROKE, strokeDp: Int = 1, ctx: Context) = GradientDrawable().apply {
-        setColor(fill)
-        if (stroke != null) setStroke(dp(ctx, strokeDp), stroke)
-    }
+    /** A sharp-cornered box (Tokens.Radius.CARD); [radiusDp] only for floating surfaces. */
+    fun box(fill: Int, stroke: Int? = STROKE, strokeDp: Int = Tokens.Stroke.HAIRLINE, ctx: Context, radiusDp: Int = Tokens.Radius.CARD) =
+        GradientDrawable().apply {
+            setColor(fill)
+            if (stroke != null) setStroke(dp(ctx, strokeDp), stroke)
+            if (radiusDp > 0) cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
 
     fun rupees(v: Double): String {
         val n = Math.round(v)
@@ -89,22 +102,23 @@ object Neo {
 
 // ---------- layout helpers (all children are full-width, stacked) ----------
 
-private fun View.full(bottomDp: Int = 12): View = also {
+/** Margins land on the 4-pt grid whatever a caller passes (DRY: one place enforces the scale). */
+private fun View.full(bottomDp: Int = Space.M): View = also {
     layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-        bottomMargin = Neo.dp(context, bottomDp)
+        bottomMargin = Neo.dp(context, Space.snap(bottomDp))
     }
 }
 
-fun ViewGroup.add(v: View, bottomDp: Int = 12): View { addView(v.full(bottomDp)); return v }
+fun ViewGroup.add(v: View, bottomDp: Int = Space.M): View { addView(v.full(bottomDp)); return v }
 
 fun ViewGroup.column(padDp: Int = 0, block: LinearLayout.() -> Unit = {}): LinearLayout =
     LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        val p = Neo.dp(context, padDp); setPadding(p, p, p, p)
+        val p = Neo.dp(context, Space.snap(padDp)); setPadding(p, p, p, p)
         block()
     }.also { add(it) }
 
-fun ViewGroup.row(bottomDp: Int = 12, block: LinearLayout.() -> Unit): LinearLayout =
+fun ViewGroup.row(bottomDp: Int = Space.M, block: LinearLayout.() -> Unit): LinearLayout =
     LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -115,88 +129,318 @@ fun ViewGroup.row(bottomDp: Int = 12, block: LinearLayout.() -> Unit): LinearLay
 fun ViewGroup.card(accentTop: Int? = null, block: LinearLayout.() -> Unit): LinearLayout =
     LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = Neo.box(Neo.SURFACE, Neo.STROKE, 1, context)
-        val p = Neo.dp(context, 18); setPadding(p, p, p, p)
+        background = Neo.box(Neo.SURFACE, Neo.STROKE, Tokens.Stroke.HAIRLINE, context)
+        val p = Neo.dp(context, Space.L); setPadding(p, p, p, p)
         if (accentTop != null) {
             addView(View(context).apply { setBackgroundColor(accentTop) },
-                LinearLayout.LayoutParams(Neo.dp(context, 28), Neo.dp(context, 3)).apply { bottomMargin = Neo.dp(context, 12) })
+                LinearLayout.LayoutParams(Neo.dp(context, Tokens.Stroke.ACCENT_BAR_W), Neo.dp(context, Tokens.Stroke.ACCENT_BAR_H))
+                    .apply { bottomMargin = Neo.dp(context, Space.M) })
         }
         block()
-    }.also { add(it, 14) }
+    }.also { add(it, Space.L) }
 
 fun ViewGroup.text(
-    t: CharSequence, sizeSp: Float = 14f, color: Int = Neo.TEXT, face: Typeface = Neo.body,
-    caps: Boolean = false, tracking: Float = 0f, bottomDp: Int = 8,
+    t: CharSequence, sizeSp: Float = Type.BODY, color: Int = Neo.TEXT, face: Typeface = Neo.body,
+    caps: Boolean = false, tracking: Float = 0f, bottomDp: Int = Space.S,
 ): TextView = TextView(context).apply {
     text = t; textSize = sizeSp; setTextColor(color); typeface = face
     isAllCaps = caps; letterSpacing = tracking
-    setLineSpacing(0f, 1.15f)
+    setLineSpacing(0f, Type.LINE)
 }.also { add(it, bottomDp) }
 
 /** Tiny uppercase eyebrow label. */
-fun ViewGroup.label(t: String, color: Int = Neo.MUTED, bottomDp: Int = 6) =
-    text(t, 11f, color, Neo.bold, caps = true, tracking = 0.18f, bottomDp = bottomDp)
+fun ViewGroup.label(t: String, color: Int = Neo.MUTED, bottomDp: Int = Space.S) =
+    text(t, Type.LABEL, color, Neo.bold, caps = true, tracking = 0.18f, bottomDp = bottomDp)
 
-fun ViewGroup.h1(t: String, bottomDp: Int = 6) = text(t, 30f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.04f, bottomDp = bottomDp)
-fun ViewGroup.h2(t: String, bottomDp: Int = 10) = text(t, 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.08f, bottomDp = bottomDp)
-fun ViewGroup.muted(t: CharSequence, bottomDp: Int = 8) = text(t, 13f, Neo.MUTED, bottomDp = bottomDp)
-fun ViewGroup.mono(t: CharSequence, bottomDp: Int = 8) = text(t, 12f, Neo.TEXT, Neo.mono, bottomDp = bottomDp)
+fun ViewGroup.h1(t: String, bottomDp: Int = Space.S) = text(t, Type.H1, Neo.TEXT, Neo.heading, caps = true, tracking = 0.04f, bottomDp = bottomDp)
+fun ViewGroup.h2(t: String, bottomDp: Int = Space.M) = text(t, Type.H2, Neo.TEXT, Neo.heading, caps = true, tracking = 0.08f, bottomDp = bottomDp)
+fun ViewGroup.muted(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.SMALL, Neo.MUTED, bottomDp = bottomDp)
+fun ViewGroup.mono(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.CAPTION, Neo.TEXT, Neo.mono, bottomDp = bottomDp)
+/** A row title inside a card ("Speech engine", "Conversation mode"). */
+fun ViewGroup.title(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.BODY, Neo.TEXT, Neo.medium, bottomDp = bottomDp)
 
 fun ViewGroup.input(hint: String, type: Int = InputType.TYPE_CLASS_TEXT): EditText = EditText(context).apply {
     this.hint = hint
     inputType = type
-    setTextColor(Neo.TEXT); setHintTextColor(Neo.FAINT)
-    textSize = 15f; typeface = Neo.body
-    background = Neo.box(Neo.SURFACE_2, Neo.STROKE, 1, context)
-    val h = Neo.dp(context, 14); setPadding(h, h, h, h)
-}.also { add(it, 10) }
+    setTextColor(Neo.TEXT); setHintTextColor(Neo.SUBTLE)
+    textSize = Type.LEAD; typeface = Neo.body
+    background = Neo.box(Neo.SURFACE_2, Neo.STROKE, Tokens.Stroke.HAIRLINE, context)
+    minHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP)
+    val h = Neo.dp(context, Space.M); setPadding(h, h, h, h)
+}.also { add(it, Space.M) }
 
 fun ViewGroup.pop(
     label: String, style: NeoPopButton.Style = NeoPopButton.Style.PRIMARY, compact: Boolean = false,
-    bottomDp: Int = 12, onClick: () -> Unit,
+    bottomDp: Int = Space.M, onClick: () -> Unit,
 ): NeoPopButton = NeoPopButton(context, label, style, compact).apply { setOnClickListener { onClick() } }
     .also { add(it, bottomDp) }
 
-fun ViewGroup.spacer(dp: Int) = View(context).also { addView(it, LinearLayout.LayoutParams(1, Neo.dp(context, dp))) }
+fun ViewGroup.spacer(dp: Int) = View(context).also { addView(it, LinearLayout.LayoutParams(1, Neo.dp(context, Space.snap(dp)))) }
 
 fun ViewGroup.divider() = View(context).apply { setBackgroundColor(Neo.STROKE) }
-    .also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, Neo.dp(context, 1)).apply { bottomMargin = Neo.dp(context, 12) }) }
+    .also { addView(it, LinearLayout.LayoutParams(MATCH_PARENT, Neo.dp(context, Tokens.Stroke.HAIRLINE)).apply { bottomMargin = Neo.dp(context, Space.M) }) }
+
+/** Glyph + colour for a three-way state (ok / not ok / in between). Colour never carries meaning alone. */
+fun statusGlyph(ok: Boolean?): Pair<String, Int> = when (ok) { true -> "●" to Neo.GOOD; false -> "○" to Neo.CRIT; null -> "◐" to Neo.WARN }
+
+/** "●  text" with only the glyph coloured. */
+fun glyphText(glyph: String, color: Int, t: CharSequence): CharSequence =
+    android.text.SpannableString("$glyph  $t").apply {
+        setSpan(android.text.style.ForegroundColorSpan(color), 0, glyph.length, 0)
+    }
 
 /** Status line: colored glyph + text in text ink (color never carries meaning alone). */
-fun ViewGroup.status(ok: Boolean?, t: String, bottomDp: Int = 6): TextView {
-    val (glyph, c) = when (ok) { true -> "●" to Neo.GOOD; false -> "○" to Neo.CRIT; null -> "◐" to Neo.WARN }
-    val tv = text("", 14f, Neo.TEXT, Neo.medium, bottomDp = bottomDp)
-    tv.text = android.text.SpannableString("$glyph  $t").apply {
-        setSpan(android.text.style.ForegroundColorSpan(c), 0, glyph.length, 0)
-    }
-    return tv
+fun ViewGroup.status(ok: Boolean?, t: String, bottomDp: Int = Space.S): TextView {
+    val (glyph, c) = statusGlyph(ok)
+    return text(glyphText(glyph, c, t), Type.BODY, Neo.TEXT, Neo.medium, bottomDp = bottomDp)
 }
 
-/** Selectable chip row (filters / tabs). One row, above the content it filters. */
+/** Consistent empty state: a hollow glyph and one quiet sentence (what will appear here, and how). */
+fun ViewGroup.emptyState(message: CharSequence, bottomDp: Int = Space.S): TextView =
+    text(glyphText("○", Neo.SUBTLE, message), Type.SMALL, Neo.MUTED, bottomDp = bottomDp).apply {
+        contentDescription = message
+    }
+
+/** Consistent error state: ✕ + what went wrong in text ink, and an optional retry. */
+fun ViewGroup.errorState(message: CharSequence, retry: String? = null, onRetry: (() -> Unit)? = null): LinearLayout =
+    column {
+        text(glyphText("✕", Neo.CRIT, message), Type.BODY, Neo.TEXT, Neo.medium, bottomDp = if (retry != null) Space.S else 0)
+            .apply { contentDescription = "Error: $message" }
+        if (retry != null && onRetry != null) pop(retry, NeoPopButton.Style.SECONDARY, compact = true, bottomDp = 0) { onRetry() }
+    }
+
+/** Consistent section header: condensed title, optional one-line summary. */
+fun ViewGroup.sectionHeader(title: String, summary: CharSequence? = null): LinearLayout = column {
+    h2(title, bottomDp = if (summary != null) Space.XS else Space.M)
+    if (summary != null) muted(summary, Space.M)
+    isFocusable = false
+    accessibilityHeading()
+}
+
+private fun View.accessibilityHeading() { isAccessibilityHeading = true }
+
+/** Selectable chip row (filters / tabs). One row, above the content it filters. Each chip is a ≥48 dp target. */
 fun ViewGroup.chips(options: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
     val sv = android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-    val r = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+    val r = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     var current = selected
     val views = mutableListOf<TextView>()
+    // The visible chip is ~34 dp tall; the touch target is the full 48 dp (transparent inset above and below).
+    val inset = Neo.dp(context, (Tokens.TOUCH_MIN_DP - 34) / 2)
+    val padH = Neo.dp(context, Space.M + 2)
     fun paint() = views.forEachIndexed { i, tv ->
         val on = i == current
         tv.setTextColor(if (on) Neo.BG else Neo.TEXT)
-        tv.background = Neo.box(if (on) Neo.ACCENT else Neo.SURFACE, if (on) Neo.ACCENT else Neo.STROKE, 1, context)
+        tv.background = InsetDrawable(Neo.box(if (on) Neo.ACCENT else Neo.SURFACE, if (on) Neo.ACCENT else Neo.STROKE, Tokens.Stroke.HAIRLINE, context), 0, inset, 0, inset)
+        tv.setPadding(padH, 0, padH, 0) // an InsetDrawable background replaces the padding with its insets
+        tv.isSelected = on
     }
     options.forEachIndexed { i, o ->
         val tv = TextView(context).apply {
-            text = o; textSize = 11f; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.14f
-            val h = Neo.dp(context, 14); val v = Neo.dp(context, 9); setPadding(h, v, h, v)
+            text = o; textSize = Type.LABEL; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.14f
+            gravity = Gravity.CENTER
+            minHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP); minWidth = Neo.dp(context, Tokens.TOUCH_MIN_DP)
             // selected = -1 means "action chips" (no persistent selection)
             setOnClickListener { if (selected >= 0) { current = i; paint() }; onSelect(i) }
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (selected >= 0) { info.isCheckable = true; info.isChecked = host.isSelected }
+                    info.className = android.widget.Button::class.java.name
+                }
+            }
         }
         views += tv
-        r.addView(tv, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = Neo.dp(context, 8) })
+        r.addView(tv, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = Neo.dp(context, Space.S) })
     }
     paint()
     sv.addView(r)
-    add(sv, 14)
+    add(sv, Space.S)
     return r
+}
+
+/**
+ * One settings choice: a title, a chip row, and an optional muted explanation below.
+ * The DRY form of "text(title) + chips(...) + muted(why)" used across Setup.
+ */
+fun ViewGroup.choiceRow(
+    title: String, options: List<String>, selected: Int, why: CharSequence? = null, onSelect: (Int) -> Unit,
+): LinearLayout = column {
+    title(title, Space.XS)
+    chips(options, selected, onSelect)
+    if (why != null) muted(why, Space.S)
+}
+
+/**
+ * An on/off setting: title (+ optional subtitle) on the left, a [NeoToggle] on the right. The whole row is
+ * the touch target (≥48 dp) and reads as a switch to TalkBack. [onChange] returns false to refuse the change
+ * (e.g. a confirmation is needed first; call [ToggleRow.set] later).
+ */
+class ToggleRow internal constructor(val view: LinearLayout, private val toggle: NeoToggle, private val sub: TextView?) {
+    val checked: Boolean get() = toggle.checked
+    fun set(on: Boolean, animate: Boolean = true) {
+        if (toggle.checked == on) return
+        toggle.set(on, animate)
+        view.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED)
+    }
+    /** No-op when unchanged (setText re-lays out even for the same text). */
+    fun subtitle(t: CharSequence) { sub?.let { if (it.text.toString() != t.toString()) it.text = t } }
+}
+
+fun ViewGroup.toggleRow(
+    title: String, subtitle: CharSequence?, on: Boolean, bottomDp: Int = Space.M, onChange: (Boolean) -> Boolean,
+): ToggleRow {
+    val ctx = context
+    val row = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = Neo.dp(ctx, Tokens.TOUCH_MIN_DP)
+        isClickable = true; isFocusable = true
+        background = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(Neo.SURFACE_2), null, android.graphics.drawable.ColorDrawable(Color.WHITE))
+    }
+    val left = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    left.addView(TextView(ctx).apply { text = title; setTextColor(Neo.TEXT); textSize = Type.LEAD; typeface = Neo.medium })
+    val sub = subtitle?.let {
+        TextView(ctx).apply {
+            text = it; setTextColor(Neo.MUTED); textSize = Type.CAPTION; setLineSpacing(0f, Type.LINE)
+            setPadding(0, Neo.dp(ctx, 2), 0, 0)
+        }.also(left::addView)
+    }
+    row.addView(left, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = Neo.dp(ctx, Space.M) })
+    val toggle = NeoToggle(ctx).also { it.set(on, animate = false) }
+    row.addView(toggle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+    val handle = ToggleRow(row, toggle, sub)
+    row.setOnClickListener {
+        val want = !toggle.checked
+        if (onChange(want)) handle.set(want)
+    }
+    row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = android.widget.Switch::class.java.name
+            info.isCheckable = true
+            info.isChecked = toggle.checked
+            info.text = title
+            info.contentDescription = null
+        }
+    }
+    add(row, bottomDp)
+    return handle
+}
+
+/**
+ * A collapsible section (Setup): a 48 dp header with title, one-line summary and a chevron; the body is
+ * built on first expand ([build] runs once), so a long settings page costs only its headers until used.
+ */
+class Section internal constructor(
+    val view: LinearLayout, private val header: View, private val chevron: TextView,
+    private val body: LinearLayout, private val build: LinearLayout.() -> Unit,
+) {
+    var expanded = false
+        private set
+    private var built = false
+
+    fun expand(animate: Boolean = true) {
+        if (!built) { built = true; body.build() }
+        if (expanded) return
+        expanded = true
+        chevron.text = "−"
+        header.stateDescription = "Expanded"
+        if (animate) body.enter(riseDp = Tokens.Space.XS) else body.visibility = View.VISIBLE
+    }
+
+    fun collapse() {
+        if (!expanded) return
+        expanded = false
+        chevron.text = "+"
+        header.stateDescription = "Collapsed"
+        body.visibility = View.GONE
+    }
+
+    fun toggle() = if (expanded) collapse() else expand()
+}
+
+fun ViewGroup.section(title: String, summary: String, expanded: Boolean = false, build: LinearLayout.() -> Unit): Section {
+    val ctx = context
+    val wrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    val header = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = Neo.dp(ctx, Tokens.TOUCH_MIN_DP + Space.S)
+        background = Neo.box(Neo.SURFACE, Neo.STROKE, Tokens.Stroke.HAIRLINE, ctx)
+        val p = Neo.dp(ctx, Space.L); setPadding(p, Neo.dp(ctx, Space.M), p, Neo.dp(ctx, Space.M))
+        isClickable = true; isFocusable = true
+        isAccessibilityHeading = true
+    }
+    val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    texts.addView(TextView(ctx).apply { text = title; textSize = Type.H2; typeface = Neo.heading; isAllCaps = true; letterSpacing = 0.08f; setTextColor(Neo.TEXT) })
+    texts.addView(TextView(ctx).apply { text = summary; textSize = Type.CAPTION; setTextColor(Neo.MUTED); maxLines = 2 })
+    header.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+    val chevron = TextView(ctx).apply {
+        text = "+"; textSize = Type.H2; typeface = Neo.bold; setTextColor(Neo.ACCENT); gravity = Gravity.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    header.addView(chevron, LinearLayout.LayoutParams(Neo.dp(ctx, Tokens.TOUCH_MIN_DP - Space.L), WRAP_CONTENT))
+    header.contentDescription = "$title. $summary"
+    header.stateDescription = "Collapsed"
+    wrap.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    val body = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; visibility = View.GONE
+        setPadding(0, Neo.dp(ctx, Space.M), 0, 0)
+    }
+    wrap.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    add(wrap, Space.M)
+    val s = Section(wrap, header, chevron, body, build)
+    header.setOnClickListener { s.toggle() }
+    if (expanded) s.expand(animate = false)
+    return s
+}
+
+/** Equal-width compact buttons side by side (shortcuts). */
+fun ViewGroup.buttonRow(vararg buttons: kotlin.Pair<String, () -> Unit>, style: NeoPopButton.Style = NeoPopButton.Style.SECONDARY, bottomDp: Int = Space.L): LinearLayout =
+    row(bottomDp) {
+        buttons.forEachIndexed { i, (label, onClick) ->
+            addView(NeoPopButton(context, label, style, compact = true).apply { setOnClickListener { onClick() } },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i < buttons.size - 1) rightMargin = Neo.dp(context, Space.S) })
+        }
+    }
+
+/** Sets [t] only if it differs (TextView.setText re-lays out even for identical text). */
+fun TextView.setIfChanged(t: CharSequence) { if (text.toString() != t.toString()) text = t }
+
+/** Scrolls the nearest ScrollView so this view's top is just below the top edge. */
+fun View.scrollIntoView() {
+    var y = 0
+    var v: View = this
+    while (true) {
+        val p = v.parent as? View ?: return
+        y += v.top
+        if (p is ScrollView) { p.smoothScrollTo(0, (y - Neo.dp(context, Space.S)).coerceAtLeast(0)); return }
+        v = p
+    }
+}
+
+/**
+ * FR-42: rows of a growing list built one page at a time (never all at once). [render] rebuilds with the
+ * current window; "Show more" adds a page. Returns the re-render function to call when the data changes.
+ */
+fun <T> ViewGroup.pagedList(
+    pageSize: Int = 20, empty: CharSequence, row: LinearLayout.(T) -> Unit,
+): (List<T>) -> Unit {
+    val list = column()
+    val window = ListWindow(pageSize)
+    var items: List<T> = emptyList()
+    lateinit var render: () -> Unit
+    render = {
+        list.removeAllViews()
+        if (items.isEmpty()) list.emptyState(empty)
+        val n = window.visible(items.size)
+        for (i in 0 until n) list.row(items[i])
+        window.moreLabel(items.size)?.let { more ->
+            list.pop(more, NeoPopButton.Style.SECONDARY, compact = true, bottomDp = 0) { window.more(); render() }
+        }
+    }
+    return { data -> items = data; render() }
 }
 
 /**
@@ -209,21 +453,26 @@ fun ViewGroup.slider(
 ): android.widget.SeekBar {
     val steps = Math.round((max - min) / step)
     fun valueAt(p: Int) = min + p * step
-    val caption = text("$title · ${format(value)}", 14f, Neo.TEXT, Neo.medium, bottomDp = 2)
+    val caption = text("$title · ${format(value)}", Type.BODY, Neo.TEXT, Neo.medium, bottomDp = Space.XS)
     val bar = android.widget.SeekBar(context).apply {
         this.max = steps
         progress = Math.round((value - min) / step).coerceIn(0, steps)
+        minimumHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP)
+        contentDescription = title
         progressTintList = android.content.res.ColorStateList.valueOf(Neo.ACCENT)
         thumbTintList = android.content.res.ColorStateList.valueOf(Neo.ACCENT)
         progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Neo.STROKE)
+        var lastShown = progress
         setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                if (p == lastShown) return // a step, not every pixel: no text re-layout while dragging within a step
+                lastShown = p
                 caption.text = "$title · ${format(valueAt(p))}"
             }
             override fun onStartTrackingTouch(s: android.widget.SeekBar) = Unit
             override fun onStopTrackingTouch(s: android.widget.SeekBar) = onChange(valueAt(s.progress))
         })
     }
-    add(bar, 14)
+    add(bar, Space.M)
     return bar
 }

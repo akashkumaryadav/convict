@@ -145,12 +145,18 @@ class LlmBrain(
                 }.onFailure { Log.w("Skynet", "LLM vision failed", it) }.getOrNull()
             }
         }
-        Perf.span("LLM vision", Perf.now() - t0, backend)
+        inferred("LLM vision", Perf.now() - t0, backend)
         scheduleUnload()
         return out?.trim()
     }
 
     /** Free text (replies, message variations, categories). Normal sampling. */
+    /** One inference finished: the PERF line, and its time in the battery ledger (FR-43). */
+    private fun inferred(stage: String, ms: Long, detail: String?) {
+        Perf.span(stage, ms, detail)
+        com.skynet.jarvis.core.Power.span(com.skynet.jarvis.core.PowerFeature.LLM_INFERENCE, ms)
+    }
+
     suspend fun generate(prompt: String): String? {
         if (!available) return null
         val t0 = Perf.now()
@@ -165,7 +171,7 @@ class LlmBrain(
                 }.onFailure { Log.e("Skynet", "LLM failed", it) }.getOrNull()
             }
         }
-        Perf.span("LLM text", Perf.now() - t0, backend)
+        inferred("LLM text", Perf.now() - t0, backend)
         scheduleUnload()
         return out?.trim()
     }
@@ -201,7 +207,7 @@ class LlmBrain(
             }
         }
         scheduleUnload()
-        result?.let { Perf.span("LLM", Perf.now() - tCall, it.summary()) }
+        result?.let { inferred("LLM", Perf.now() - tCall, it.summary()) }
         return result
     }
 
@@ -230,7 +236,7 @@ class LlmBrain(
             }
         }
         scheduleUnload()
-        result?.let { Perf.span("LLM agent", Perf.now() - tCall, it.summary()) }
+        result?.let { inferred("LLM agent", Perf.now() - tCall, it.summary()) }
         return result
     }
 

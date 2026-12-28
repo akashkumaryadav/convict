@@ -479,7 +479,10 @@ class SuggestionReceiver : BroadcastReceiver() {
         g.scope.launch {
             try {
                 when (intent.action) {
-                    SuggestionEngine.ACTION_ALARM -> SuggestionEngine.refresh("alarm")
+                    SuggestionEngine.ACTION_ALARM -> {
+                        com.skynet.jarvis.core.Power.count(com.skynet.jarvis.core.PowerFeature.SUGGESTIONS)
+                        SuggestionEngine.refresh("alarm")
+                    }
                     else -> {
                         val id = intent.getStringExtra(SuggestionEngine.EXTRA_ID) ?: return@launch
                         val choice = when (intent.action) {

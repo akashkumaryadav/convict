@@ -29,28 +29,64 @@ class NeoPopButton(
 
     enum class Style(val face: Int, val right: Int, val bottom: Int, val ink: Int, val border: Int?) {
         PRIMARY(Neo.ACCENT, Neo.ACCENT_RIGHT, Neo.ACCENT_BOTTOM, Neo.BG, null),
-        SECONDARY(Color.parseColor("#262626"), Color.parseColor("#3C3C3C"), Color.parseColor("#2E2E2E"), Neo.TEXT, Color.parseColor("#4A4A4A")),
-        LIGHT(Color.parseColor("#F2F2F2"), Color.parseColor("#BDBDBD"), Color.parseColor("#8E8E8E"), Neo.BG, null),
-        DANGER(Neo.CRIT, Color.parseColor("#A82E2F"), Color.parseColor("#7A2122"), Neo.TEXT, null),
+        SECONDARY(Tokens.Button.SECONDARY_FACE, Tokens.Button.SECONDARY_RIGHT, Tokens.Button.SECONDARY_BOTTOM, Neo.TEXT, Tokens.Button.SECONDARY_BORDER),
+        LIGHT(Tokens.Button.LIGHT_FACE, Tokens.Button.LIGHT_RIGHT, Tokens.Button.LIGHT_BOTTOM, Neo.BG, null),
+        DANGER(Tokens.Button.DANGER_FACE, Tokens.Button.DANGER_RIGHT, Tokens.Button.DANGER_BOTTOM, Neo.TEXT, null),
     }
 
+    /** Setting the same text is free; a new text re-measures only if its width changed (no layout pass per poll). */
     var label: String = label
-        set(v) { field = v; contentDescription = v; requestLayout(); invalidate() }
+        set(v) {
+            if (v == field) return
+            field = v
+            contentDescription = v
+            val oldW = textW
+            shown = v.uppercase()
+            textPaint.textSize = baseTextSize
+            textW = textPaint.measureText(shown)
+            if (textW != oldW) requestLayout()
+            if (width > 0) fit(width)
+            invalidate()
+        }
 
-    private val depth = Neo.dp(ctx, if (compact) 3 else 5).toFloat()
+    private val depth = Neo.dp(ctx, if (compact) Tokens.Pop.DEPTH_COMPACT else Tokens.Pop.DEPTH).toFloat()
+    private val padH = Neo.dp(ctx, if (compact) Tokens.Pop.PAD_H_COMPACT else Tokens.Pop.PAD_H)
+    private val faceH = Neo.dp(ctx, if (compact) Tokens.Pop.FACE_HEIGHT_COMPACT else Tokens.Pop.FACE_HEIGHT)
     private var press = 0f
     private var anim: ValueAnimator? = null
 
     private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = Neo.dp(ctx, 1).toFloat() }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Neo.bold
-        textSize = Neo.dp(ctx, if (compact) 12 else 14).toFloat()
+        // sp, so the label follows the phone's font size; the face grows with it (no clipping).
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+            if (compact) Tokens.Type.CAPTION else Tokens.Type.BODY, ctx.resources.displayMetrics)
         letterSpacing = 0.14f
         textAlign = Paint.Align.CENTER
     }
     private val path = Path()
+    /** The drawn (uppercase) label and its width: computed when the label changes, never in onDraw. */
+    private var shown = label.uppercase()
+    private var textW = textPaint.measureText(shown)
+    private val baseTextSize = textPaint.textSize
+    private val textH = textPaint.fontMetrics.let { it.descent - it.ascent }
+    /** What onDraw draws: [shown], shrunk (to 70 %) or ellipsized when a narrow slot or a large font won't fit it. */
+    private var drawn: CharSequence = shown
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { fit(w) }
+
+    private fun fit(w: Int) {
+        textPaint.textSize = baseTextSize
+        val room = w - depth - padH / 2f
+        var tw = textPaint.measureText(shown)
+        if (room > 0 && tw > room) {
+            textPaint.textSize = baseTextSize * maxOf(0.7f, room / tw)
+            tw = textPaint.measureText(shown)
+        }
+        drawn = if (room > 0 && tw > room) android.text.TextUtils.ellipsize(shown, textPaint, room, android.text.TextUtils.TruncateAt.END) else shown
+    }
 
     init {
         isClickable = true
@@ -59,9 +95,9 @@ class NeoPopButton(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val textW = textPaint.measureText(label.uppercase())
-        val desiredW = (textW + Neo.dp(context, if (compact) 28 else 48) + depth).toInt()
-        val desiredH = (Neo.dp(context, if (compact) 38 else 52) + depth).toInt()
+        val desiredW = (textW + padH + depth).toInt()
+        // ≥ 48 dp including the edge (Tokens.TOUCH_MIN_DP); taller when a large font scale needs it.
+        val desiredH = (maxOf(faceH.toFloat(), textH + padH / 2f) + depth).toInt()
         setMeasuredDimension(resolveSize(desiredW, widthMeasureSpec), resolveSize(desiredH, heightMeasureSpec))
     }
 
@@ -92,13 +128,13 @@ class NeoPopButton(
         textPaint.color = style.ink; textPaint.alpha = a
         val cx = (w - d) / 2 + o
         val cy = (h - d) / 2 + o - (textPaint.descent() + textPaint.ascent()) / 2
-        canvas.drawText(label.uppercase(), cx, cy, textPaint)
+        canvas.drawText(drawn, 0, drawn.length, cx, cy, textPaint)
     }
 
     private fun animateTo(target: Float, then: (() -> Unit)? = null) {
         anim?.cancel()
         anim = ValueAnimator.ofFloat(press, target).apply {
-            duration = 70
+            duration = Tokens.Motion.PRESS
             addUpdateListener { press = it.animatedValue as Float; invalidate() }
             if (then != null) addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) = then()

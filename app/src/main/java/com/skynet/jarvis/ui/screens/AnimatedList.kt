@@ -103,7 +103,7 @@ suspend fun Screen.askText(title: String, initial: String, hint: String, yes: St
         fun finish(v: String?) { if (!done && cont.isActive) { done = true; cont.resumeWith(Result.success(v)) } }
         val field = android.widget.EditText(host).apply {
             setText(initial); this.hint = hint; setSelection(initial.length); isSingleLine = true
-            setTextColor(com.skynet.jarvis.ui.neo.Neo.TEXT); setHintTextColor(com.skynet.jarvis.ui.neo.Neo.FAINT)
+            setTextColor(com.skynet.jarvis.ui.neo.Neo.TEXT); setHintTextColor(com.skynet.jarvis.ui.neo.Neo.SUBTLE)
         }
         val box = android.widget.FrameLayout(host).apply {
             val p = com.skynet.jarvis.ui.neo.Neo.dp(host, 22); setPadding(p, com.skynet.jarvis.ui.neo.Neo.dp(host, 8), p, 0)

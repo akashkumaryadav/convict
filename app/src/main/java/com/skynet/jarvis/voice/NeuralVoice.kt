@@ -96,6 +96,7 @@ class NeuralVoice(private val ctx: Context) {
                     tts.generateWithCallback(chunk, 0, rate.coerceIn(0.6f, 1.6f), sink)
                 }
                 drain(at, frames, sr)
+                com.skynet.jarvis.core.Power.span(com.skynet.jarvis.core.PowerFeature.NEURAL_TTS, SystemClock.elapsedRealtime() - t0)
                 true
             }
         } catch (t: Throwable) {

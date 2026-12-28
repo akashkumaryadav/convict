@@ -25,25 +25,28 @@ class MeterView(ctx: Context) : View(ctx) {
     private val track = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
-    private val radius = Neo.dp(ctx, 4).toFloat()
+    private val radius = Neo.dp(ctx, Tokens.Radius.MARK).toFloat()
+    private val meterH = Neo.dp(ctx, 10)
 
     fun set(value: Double, limit: Double) {
         val f = if (limit > 0) (value / limit).toFloat() else 0f
         fraction = f.coerceIn(0f, 1f)
         color = when { f >= 1f -> Neo.CRIT; f >= 0.8f -> Neo.WARN; else -> Neo.DATA }
+        track.color = Neo.towardSurface(color) // once per value, not per frame
+        fill.color = color
         contentDescription = "${(f * 100).toInt()} percent of budget"
         invalidate()
     }
 
     override fun onMeasure(w: Int, h: Int) =
-        setMeasuredDimension(MeasureSpec.getSize(w), Neo.dp(context, 10))
+        setMeasuredDimension(MeasureSpec.getSize(w), meterH)
+
+    init { track.color = Neo.towardSurface(color); fill.color = color }
 
     override fun onDraw(c: Canvas) {
-        track.color = Neo.towardSurface(color)
         r.set(0f, 0f, width.toFloat(), height.toFloat())
         c.drawRoundRect(r, radius, radius, track)
         if (fraction <= 0f) return
-        fill.color = color
         val end = width * fraction
         r.set(0f, 0f, end, height.toFloat())
         c.drawRoundRect(r, radius, radius, fill)
@@ -57,9 +60,10 @@ class BarView(ctx: Context) : View(ctx) {
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.DATA }
     private val r = RectF()
-    private val radius = Neo.dp(ctx, 4).toFloat()
+    private val radius = Neo.dp(ctx, Tokens.Radius.MARK).toFloat()
+    private val barH = Neo.dp(ctx, Tokens.Space.S)
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), Neo.dp(context, 8))
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), barH)
 
     override fun onDraw(c: Canvas) {
         val end = (width * fraction).coerceAtLeast(if (fraction > 0) radius * 2 else 0f)
@@ -75,7 +79,7 @@ class BarView(ctx: Context) : View(ctx) {
  * ink, which doubles as the table view; a long tail folds into "other".
  */
 fun ViewGroup.rankedBars(items: List<Pair<String, Double>>, maxRows: Int = 6) {
-    if (items.isEmpty()) { muted("No spending recorded for this period."); return }
+    if (items.isEmpty()) { emptyState("No spending recorded for this period."); return }
     val sorted = items.sortedByDescending { it.second }
     val shown = if (sorted.size > maxRows) {
         sorted.take(maxRows - 1) + ("other" to sorted.drop(maxRows - 1).sumOf { it.second })
@@ -85,13 +89,13 @@ fun ViewGroup.rankedBars(items: List<Pair<String, Double>>, maxRows: Int = 6) {
     shown.forEach { (name, value) ->
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(TextView(context).apply {
-            text = name.replaceFirstChar { it.uppercase() }; setTextColor(Neo.TEXT); textSize = 14f; typeface = Neo.medium
+            text = name.replaceFirstChar { it.uppercase() }; setTextColor(Neo.TEXT); textSize = Tokens.Type.BODY; typeface = Neo.medium
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(TextView(context).apply {
             text = "${Neo.rupees(value)}  ·  ${(100 * value / total).toInt()}%"
-            setTextColor(Neo.MUTED); textSize = 13f; typeface = Neo.body
+            setTextColor(Neo.MUTED); textSize = Tokens.Type.SMALL; typeface = Neo.body
         })
-        add(row, 6)
-        add(BarView(context).apply { fraction = (value / max).toFloat() }, 16)
+        add(row, Tokens.Space.S)
+        add(BarView(context).apply { fraction = (value / max).toFloat() }, Tokens.Space.L)
     }
 }

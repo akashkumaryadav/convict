@@ -33,6 +33,8 @@ import com.skynet.jarvis.net.NetPolicy
 import com.skynet.jarvis.gestures.GestureKind
 import com.skynet.jarvis.gestures.GestureService
 import com.skynet.jarvis.ui.neo.Neo
+import com.skynet.jarvis.ui.neo.Tokens
+import androidx.lifecycle.repeatOnLifecycle
 import com.skynet.jarvis.ui.neo.enterChildren
 import com.skynet.jarvis.ui.neo.Motion
 import com.skynet.jarvis.ui.screens.DebugScreen
@@ -174,7 +176,10 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        lifecycleScope.launch { drivePill() }
+        // Only while Skynet is on screen: the pill's 400 ms re-check never runs in the background (FR-43).
+        lifecycleScope.launch { repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { drivePill() } }
+        // FR-42: frame metrics only while Debug → Frames is measuring.
+        lifecycleScope.launch { com.skynet.jarvis.ui.FrameMonitor.measuring.collect { FrameMonitor.sync(this@MainActivity, resumed) } }
         go(intent?.getIntExtra(EXTRA_TAB, TAB_HOME) ?: TAB_HOME)
         if (KillSwitch.isOff(this)) offerTurnOn()
     }
@@ -191,7 +196,7 @@ class MainActivity : ComponentActivity() {
         var state = tracker.assistant.value
         var stateSince = kindSince - StatusPill.RESULT_MS - 1 // an old result from before the app opened doesn't flash
         var last: Pill? = null
-        while (lifecycleScope.isActive) {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (model.kind != kind) { kind = model.kind; kindSince = now }
             if (tracker.assistant.value != state) { state = tracker.assistant.value; stateSince = now }
@@ -211,7 +216,7 @@ class MainActivity : ComponentActivity() {
             PillTone.ON -> Triple(Neo.ACCENT, Neo.ACCENT, Neo.BG)
             PillTone.BUSY -> Triple(Neo.SURFACE_2, Neo.ACCENT, Neo.ACCENT)
             PillTone.ATTENTION -> Triple(Neo.WARN, Neo.WARN, Neo.BG)
-            PillTone.ERROR -> Triple(Neo.BG, Neo.CRIT, Neo.CRIT)
+            PillTone.ERROR -> Triple(Neo.BG, Neo.CRIT, Neo.CRIT_TEXT)
         }
         // Only animate real changes: a quick settle-in, not a flash every poll.
         if (animate && Motion.enabled(this)) {
@@ -227,20 +232,22 @@ class MainActivity : ComponentActivity() {
     private fun header(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        val h = Neo.dp(context, 20); setPadding(h, Neo.dp(context, 14), h, Neo.dp(context, 10))
+        val h = Neo.dp(context, Tokens.Space.XL); setPadding(h, Neo.dp(context, Tokens.Space.M), Neo.dp(context, Tokens.Space.S), Neo.dp(context, Tokens.Space.S))
         addView(TextView(context).apply {
             text = "SKYNET"; textSize = 20f; typeface = Neo.heading; letterSpacing = 0.32f; setTextColor(Neo.TEXT)
+            isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(0, -2, 1f))
         statusPill = TextView(context).apply {
-            textSize = 10f; typeface = Neo.bold; letterSpacing = 0.16f
-            val p = Neo.dp(context, 10); setPadding(p, Neo.dp(context, 6), p, Neo.dp(context, 6))
+            textSize = Tokens.Type.MICRO; typeface = Neo.bold; letterSpacing = 0.16f
+            val p = Neo.dp(context, Tokens.Space.M); setPadding(p, Neo.dp(context, Tokens.Space.S), p, Neo.dp(context, Tokens.Space.S))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         addView(statusPill)
         addView(android.widget.ImageView(context).apply {
-            setImageResource(com.skynet.jarvis.R.drawable.ic_power); contentDescription = "Kill switch"
-            val p = Neo.dp(context, 8); setPadding(p, p, 0, p)
+            setImageResource(com.skynet.jarvis.R.drawable.ic_power); contentDescription = "Kill switch: turn Skynet completely off"
+            val p = Neo.dp(context, Tokens.Space.M); setPadding(p, p, p, p)
             setOnClickListener { askKill() }
-        }, LinearLayout.LayoutParams(Neo.dp(context, 40), Neo.dp(context, 40)))
+        }, LinearLayout.LayoutParams(Neo.dp(context, Tokens.TOUCH_MIN_DP), Neo.dp(context, Tokens.TOUCH_MIN_DP)).apply { leftMargin = Neo.dp(context, Tokens.Space.XS) })
     }
 
     /** Kill switch: stops everything and exits; see core/KillSwitch. Also a Quick Settings tile. */
@@ -275,14 +282,16 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setOnClickListener { go(i) }
-                contentDescription = name
+                contentDescription = "$name tab"
+                minimumHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP + Tokens.Space.S)
             }
             val bar = View(context)
-            cell.addView(bar, LinearLayout.LayoutParams(Neo.dp(context, 24), Neo.dp(context, 3)))
+            cell.addView(bar, LinearLayout.LayoutParams(Neo.dp(context, Tokens.Space.XL), Neo.dp(context, Tokens.Stroke.ACCENT_BAR_H)))
             val tv = TextView(context).apply {
-                text = name.uppercase(); textSize = 11f; typeface = Neo.bold; letterSpacing = 0.14f
+                text = name.uppercase(); textSize = Tokens.Type.LABEL; typeface = Neo.bold; letterSpacing = 0.14f
                 gravity = Gravity.CENTER
-                setPadding(0, Neo.dp(context, 12), 0, Neo.dp(context, 14))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setPadding(0, Neo.dp(context, Tokens.Space.M), 0, Neo.dp(context, Tokens.Space.L))
             }
             cell.addView(tv, LinearLayout.LayoutParams(-1, -2))
             tabViews += tv; tabBars += bar
@@ -325,7 +334,8 @@ class MainActivity : ComponentActivity() {
         screen.scope = CoroutineScope(Dispatchers.Main.immediate + job)
         current = screen
         currentIndex = index
-        tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.FAINT) }
+        tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.SUBTLE); (tv.parent as? View)?.isSelected = i == index }
+        FrameMonitor.screen = screen.frameTag
         tabBars.forEachIndexed { i, b ->
             val selected = i == index
             val wasSelected = (b.tag as? Boolean) == true
@@ -341,7 +351,7 @@ class MainActivity : ComponentActivity() {
         container.removeAllViews()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = Neo.dp(context, 20); setPadding(p, Neo.dp(context, 8), p, Neo.dp(context, 32))
+            val p = Neo.dp(context, Tokens.Space.XL); setPadding(p, Neo.dp(context, Tokens.Space.S), p, Neo.dp(context, Tokens.Space.XXL))
         }
         screen.build(column)
         container.addView(ScrollView(this).apply { isFillViewport = true; addView(column) })
@@ -349,10 +359,25 @@ class MainActivity : ComponentActivity() {
         column.enterChildren(maxStaggered = 6)
     }
 
+    private var resumed = false
+
     override fun onResume() {
         super.onResume()
+        resumed = true
+        FrameMonitor.sync(this, true)
         JarvisApp.graph.models.refresh()
         current?.onShown()
+    }
+
+    override fun onPause() {
+        resumed = false
+        FrameMonitor.sync(this, false)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        com.skynet.jarvis.core.Power.flush() // keep the last 24 h of battery accounting across a process kill
+        super.onStop()
     }
 
     override fun onDestroy() {

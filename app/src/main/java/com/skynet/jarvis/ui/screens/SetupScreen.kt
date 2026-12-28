@@ -49,6 +49,17 @@ import com.skynet.jarvis.ui.neo.pop
 import com.skynet.jarvis.ui.neo.slider
 import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
+import com.skynet.jarvis.ui.neo.Section
+import com.skynet.jarvis.ui.neo.ToggleRow
+import com.skynet.jarvis.ui.neo.Tokens.Space
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.choiceRow
+import com.skynet.jarvis.ui.neo.emptyState
+import com.skynet.jarvis.ui.neo.pagedList
+import com.skynet.jarvis.ui.neo.scrollIntoView
+import com.skynet.jarvis.ui.neo.section
+import com.skynet.jarvis.ui.neo.title
+import com.skynet.jarvis.ui.neo.toggleRow
 import com.skynet.jarvis.voice.SpeechInput
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -62,31 +73,50 @@ class SetupScreen(host: MainActivity) : Screen(host) {
     override fun build(root: LinearLayout): Unit = with(root) {
         label("Setup")
         h1("Make it yours")
-        muted("Everything below is one-time.", 18)
+        muted("Everything below is one-time. Tap a section to open it.", Space.L)
+
+        // FR-44: grouped sections with a jump index, instead of one endless scroll. Each section's body is
+        // built the first time it opens (FR-42: the page costs only its headers until used).
+        val sections = ArrayList<Section>()
+        chips(listOf("Voice", "Gestures", "Agent", "Banking", "Privacy", "Battery", "Models"), selected = -1) { i ->
+            val sec = sections[i]
+            sec.expand()
+            sec.view.post { sec.view.scrollIntoView() }
+        }
 
         card(accentTop = Neo.ACCENT) {
             label("Permissions")
             checklist = column()
-            muted("Accessibility / Notification access greyed out? Settings → Apps → Skynet → ⋮ → Allow restricted settings.")
+            muted("Accessibility / Notification access greyed out? Settings → Apps → Skynet → ⋮ → Allow restricted settings.", 0)
         }
         renderChecklist()
 
-        bankingCard(root)
-        modelsCard(root)
-        voiceCard(root)
-        voiceIdCard(root) // FR-41
-        peopleCard(root)
-        placesCard(root)
-        root.card(accentTop = Neo.ACCENT) {
-            label("Your data · Memory")
-            muted("See, correct and delete what Skynet remembers: nicknames, places, routines, receipts, access history and learned habits.", 10)
-            pop("Open Memory", Style.PRIMARY, compact = true, bottomDp = 0) { host.openMemory() }
+        sections += section("Voice", "How Skynet sounds, hears you and recognises your voice") {
+            voiceCard(this)
+            voiceIdCard(this) // FR-41
+            voicePrefs(this)
         }
-        preferencesCard(root)
-        suggestionsCard(root)
-        batteryCard(root)
-        accessLogCard(root)
-        privacyCard(root)
+        sections += section("Gestures", "Direction, the gesture map and the air cursor") { gesturePrefs(this) }
+        sections += section("Agent", "Task card, cursor, screen tasks, suggestions, people and places") {
+            agentPrefs(this)
+            suggestionsCard(this)
+            peopleCard(this)
+            placesCard(this)
+        }
+        val protectedCount = com.skynet.jarvis.safety.ProtectedApps.all().size
+        sections += section("Banking mode", "Skynet steps aside for BHIM and bank apps · $protectedCount protected") { bankingCard(this) }
+        sections += section("Privacy & data", "Memory, access log, internet log and cloud speech") {
+            card(accentTop = Neo.ACCENT) {
+                label("Your data · Memory")
+                muted("See, correct and delete what Skynet remembers: nicknames, places, routines, receipts, access history and learned habits.", Space.M)
+                pop("Open Memory", Style.PRIMARY, compact = true, bottomDp = 0) { host.openMemory() }
+            }
+            privacyPrefs(this)
+            accessLogCard(this)
+            privacyCard(this)
+        }
+        sections += section("Battery", "What runs when, and what used battery in the last 24 h") { batteryCard(this) }
+        sections += section("Models", "Wake word, the Gemma brain and downloads") { modelsCard(this) }
         aboutCard(root)
     }
 
@@ -203,7 +233,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         }
         pop("Open token page", Style.SECONDARY, compact = true) { host.openUrl("https://huggingface.co/settings/tokens") }
         ModelCatalog.llms.forEach { opt ->
-            text(opt.label, 14f, Neo.TEXT, Neo.medium, bottomDp = 6)
+            title(opt.label, Space.S)
             actionRow(null, "~${"%.1f".format(opt.approxBytes / 1e9)} GB", "Accept license first", "License") { opt.pageUrl?.let(host::openUrl) }
             pop("Download", Style.PRIMARY, compact = true, bottomDp = 18) { host.downloadWithConsent(opt) }
         }
@@ -222,13 +252,13 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         label("Voice")
         muted("How Skynet sounds. Speech is generated on this phone; voices that need the internet are never used.")
 
-        text("Speech engine", 14f, Neo.TEXT, Neo.medium)
+        title("Speech engine")
         val engineRow = column()
         val voices = column()
         fun renderVoices() {
             voices.removeAllViews()
             for ((lang, title) in listOf("en" to "English voice", "hi" to "Hindi voice")) {
-                voices.text(title, 14f, Neo.TEXT, Neo.medium)
+                voices.title(title)
                 if (sp.usesNeural(lang)) voices.muted("Using the neural voice: ${sp.neural.name(lang) ?: "installed"}. The system voice below is the fallback.")
                 val list = sp.voices(lang).take(6)
                 val current = if (lang == "hi") g.prefs.ttsVoiceHi else g.prefs.ttsVoiceEn
@@ -275,12 +305,12 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         muted("1.00 is natural. Pitch applies to system voices only.")
 
         divider()
-        text("Neural voice · on-device", 14f, Neo.TEXT, Neo.medium)
+        title("Neural voice · on-device")
         muted("A more human-sounding voice (Piper, run by sherpa-onnx on this phone). One-time downloads from GitHub: " +
             "the engine (~39 MB, checksum-verified) and a voice per language (~21 MB). After that it works offline. " +
             "Falls back to the system voice if anything goes wrong.")
-        chips(listOf("Use when installed", "System voice only"), if (g.prefs.neuralVoice) 0 else 1) {
-            g.prefs.neuralVoice = it == 0; sp.warmUpNeural(); renderVoices()
+        toggleRow("Use the neural voice when installed", "Off = the system voice only", g.prefs.neuralVoice) {
+            g.prefs.neuralVoice = it; sp.warmUpNeural(); renderVoices(); true
         }
         val neuralStatus = column()
         scope.launch {
@@ -310,13 +340,13 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             "voices per their model cards (the Hindi voices are CC BY-NC-SA 4.0, personal use).")
 
         divider()
-        text("Speak confirmations", 14f, Neo.TEXT, Neo.medium)
+        title("Speak confirmations")
         val modes = Confirmations.entries
         chips(listOf("Always", "Short", "Only when needed"), modes.indexOf(Confirmations.of(g.prefs.confirmations))) {
             g.prefs.confirmations = modes[it].name
         }
         muted("For quick actions (scroll, volume, play/pause, Back): a short sentence, a word or two (\"Okay.\"), or just a soft tone.")
-        text("What should Skynet call you?", 14f, Neo.TEXT, Neo.medium)
+        title("What should Skynet call you?")
         val address = input(g.prefs.preferredAddress.ifBlank { "Optional — e.g. Akash, boss" })
         pop("Save", Style.LIGHT, compact = true, bottomDp = 0) {
             g.prefs.preferredAddress = address.text.toString()
@@ -337,7 +367,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             "then turns it back on when you leave. It never reads, taps or types inside them.", 10)
         val list = column()
         val needs = column()
-        text("Suggestions", 14f, Neo.TEXT, Neo.medium)
+        title("Suggestions")
         val sugg = column()
         var installed: List<com.skynet.jarvis.safety.AppInfo> = emptyList()
         val apps = com.skynet.jarvis.safety.ProtectedApps
@@ -350,7 +380,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                     apps.remove(a.pkg); Audit.record(Category.ACCESSIBILITY, "Banking mode: removed ${apps.label(a.pkg)}", dedupeMs = 0); render()
                 }
             }
-            if (apps.all().isEmpty()) list.muted("No protected apps. Skynet keeps accessibility on everywhere.")
+            if (apps.all().isEmpty()) list.emptyState("No protected apps. Skynet keeps accessibility on everywhere.")
 
             needs.removeAllViews()
             val usage = mode.hasUsageAccess(host)
@@ -437,65 +467,69 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         }
     }
 
-    private fun preferencesCard(root: LinearLayout) = root.card {
-        label("Preferences")
-        text("Speech recognition language", 14f, Neo.TEXT, Neo.medium)
+    private fun voicePrefs(root: LinearLayout) = root.card {
+        label("Listening")
         val langs = listOf("en-IN", "hi-IN")
-        chips(listOf("English (India)", "हिन्दी"), langs.indexOf(g.prefs.speechLang).coerceAtLeast(0)) { g.prefs.speechLang = langs[it] }
-        muted("On Android 14+ Skynet also auto-switches between both for Hinglish.")
-        text("Gesture direction", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("Normal", "Flipped"), if (g.prefs.gestureMirrored) 0 else 1) { g.prefs.gestureMirrored = it == 0 }
-        muted("Flip if swipes or the volume knob feel reversed (restart gesture mode).")
+        choiceRow("Speech recognition language", listOf("English (India)", "हिन्दी"), langs.indexOf(g.prefs.speechLang).coerceAtLeast(0),
+            "On Android 14+ Skynet also auto-switches between both for Hinglish.") { g.prefs.speechLang = langs[it] }
+        toggleRow("Conversation mode", "After a reply Skynet listens ${g.prefs.conversationWindowMs / 1000}s for another command, no wake word. " +
+            "Say \"bas\" or \"thanks\" to end.", g.prefs.conversationMode, bottomDp = 0) { g.prefs.conversationMode = it; true }
+    }
+
+    private fun gesturePrefs(root: LinearLayout) = root.card {
+        label("Gestures")
+        choiceRow("Gesture direction", listOf("Normal", "Flipped"), if (g.prefs.gestureMirrored) 0 else 1,
+            "Flip if swipes or the volume knob feel reversed (restart gesture mode).") { g.prefs.gestureMirrored = it == 0 }
         pop("Edit gesture map", Style.SECONDARY, compact = true) { host.openGestures() }
-        text("Conversation mode", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On — follow-ups without wake word", "Off"), if (g.prefs.conversationMode) 0 else 1) {
-            g.prefs.conversationMode = it == 0
-        }
-        muted("After a reply Skynet listens ${g.prefs.conversationWindowMs / 1000}s for another command. Say \"bas\" or \"thanks\" to end.")
-        text("Live task card", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On — floating card while working", "Off"), if (g.prefs.taskCard) 0 else 1) {
-            g.prefs.taskCard = it == 0
-            com.skynet.jarvis.agent.TaskOverlay.refresh()
-        }
-        muted("Shows steps, progress and \"your turn\" questions over other apps. The notification shows progress either way.")
-        text("Show agent cursor", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On", "Off"), if (g.prefs.agentCursor) 0 else 1) { g.prefs.agentCursor = it == 0 }
-        muted("A small pointer glides to whatever Skynet is about to tap, type into or scroll, with a label. Touch the screen any time to take over.")
-        text("Air cursor", 14f, Neo.TEXT, Neo.medium)
         val airOn = GestureMap.load(host).global[GestureKind.POINT]?.type == TargetType.AIR_CURSOR
-        chips(listOf("On — ☝ starts it", "Off"), if (airOn) 0 else 1) {
-            GestureMap.set(host, null, GestureKind.POINT, if (it == 0) GestureTarget.of(TargetType.AIR_CURSOR) else null)
+        toggleRow("Air cursor · ☝ starts it", "In gesture mode, arm, then hold ☝ still: your fingertip moves a pointer. Pinch = tap, " +
+            "pinch-hold = long-press, pinch and move = drag, ✌ up/down = scroll, ✊ = back to gestures.", airOn, bottomDp = 0) { on ->
+            GestureMap.set(host, null, GestureKind.POINT, if (on) GestureTarget.of(TargetType.AIR_CURSOR) else null); true
         }
-        muted("In gesture mode, arm, then hold ☝ still: your fingertip moves a pointer. Pinch = tap, pinch-hold = long-press, pinch and move = drag, ✌ up/down = scroll, ✊ = back to gestures.")
-        text("Screen tasks", 14f, Neo.TEXT, Neo.medium)
+    }
+
+    private fun agentPrefs(root: LinearLayout) = root.card {
+        label("Agent")
+        toggleRow("Live task card", "Shows steps, progress and \"your turn\" questions over other apps. The notification shows progress either way.",
+            g.prefs.taskCard) { g.prefs.taskCard = it; com.skynet.jarvis.agent.TaskOverlay.refresh(); true }
+        toggleRow("Show agent cursor", "A small pointer glides to whatever Skynet is about to tap, type into or scroll, with a label. " +
+            "Touch the screen any time to take over.", g.prefs.agentCursor) { g.prefs.agentCursor = it; true }
         val budgets = listOf(4, 8, 12, 20)
-        chips(budgets.map { "$it screens" }, budgets.indexOf(g.prefs.agentScreenBudget).coerceAtLeast(1)) { g.prefs.agentScreenBudget = budgets[it] }
-        muted("When the AI drives an app for you, it asks \"Keep going?\" after this many screens.")
+        choiceRow("Screen tasks", budgets.map { "$it screens" }, budgets.indexOf(g.prefs.agentScreenBudget).coerceAtLeast(1),
+            "When the AI drives an app for you, it asks \"Keep going?\" after this many screens.") { g.prefs.agentScreenBudget = budgets[it] }
         val visionCapable = com.skynet.jarvis.vision.VisionGate.isVisionModel(g.prefs.llmName)
-        text("Describe unlabelled icons", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("Off", "On (Gemma 3n)"), if (g.prefs.agentVision && visionCapable) 1 else 0) { i ->
-            if (i == 1 && !visionCapable) { host.toast("Needs a Gemma 3n model (Setup → AI model)"); return@chips }
-            g.prefs.agentVision = i == 1
-            g.llm.visionWanted = i == 1 && visionCapable
+        toggleRow("Describe unlabelled icons (Gemma 3n)", "Only a crop of the one unlabelled button, on the phone. Never full screenshots, " +
+            "protected apps or secure screens. Applies the next time the model loads.", g.prefs.agentVision && visionCapable) { on ->
+            if (on && !visionCapable) { host.toast("Needs a Gemma 3n model (Setup → Models)"); return@toggleRow false }
+            g.prefs.agentVision = on
+            g.llm.visionWanted = on && visionCapable
+            true
         }
-        muted("Only a crop of the one unlabelled button, on the phone. Never full screenshots, protected apps or secure screens. Applies the next time the model loads.")
-        text("Lock screen panel", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On", "Off"), if (g.prefs.lockScreenPanel) 0 else 1) { g.prefs.lockScreenPanel = it == 0 }
-        muted("Wake word on a locked phone: quick things (time, volume, media, torch, reminders) run right away; calls, messages, apps and screen control ask you to unlock first.")
-        text("Cloud speech fallback", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("Off — on-device only", "Allow Google cloud"), if (g.prefs.allowCloudSpeech) 1 else 0) { i ->
-            if (i == 1 && !g.prefs.allowCloudSpeech) {
+        toggleRow("Lock screen panel", "Wake word on a locked phone: quick things (time, volume, media, torch, reminders) run right away; " +
+            "calls, messages, apps and screen control ask you to unlock first.", g.prefs.lockScreenPanel, bottomDp = 0) { g.prefs.lockScreenPanel = it; true }
+    }
+
+    private fun privacyPrefs(root: LinearLayout) = root.card {
+        label("Speech privacy")
+        lateinit var cloud: ToggleRow
+        cloud = toggleRow("Cloud speech fallback", "Off by default: your voice never leaves the phone. Only used if this phone's on-device " +
+            "recognizer is unavailable.", g.prefs.allowCloudSpeech, bottomDp = 0) { on ->
+            if (on && !g.prefs.allowCloudSpeech) {
                 host.confirm("Allow cloud speech?", "Only used if this phone's on-device recognizer is unavailable. " +
                     "Your voice audio would then be sent to Google to be transcribed.", "Allow") {
                     g.prefs.allowCloudSpeech = true
                     Audit.record(Category.MICROPHONE, "You allowed cloud speech fallback")
+                    cloud.set(true)
                 }
-            } else if (i == 0 && g.prefs.allowCloudSpeech) {
-                g.prefs.allowCloudSpeech = false
-                Audit.record(Category.MICROPHONE, "Cloud speech fallback turned off")
+                false
+            } else {
+                if (!on && g.prefs.allowCloudSpeech) {
+                    g.prefs.allowCloudSpeech = false
+                    Audit.record(Category.MICROPHONE, "Cloud speech fallback turned off")
+                }
+                true
             }
         }
-        muted("Off by default: your voice never leaves the phone.", 0)
     }
 
     /** Setup → Proactive suggestions: what Skynet may suggest, when, and how loudly. All learned on the phone. */
@@ -505,33 +539,34 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         label("Proactive suggestions")
         muted("Skynet notices what you do at similar times (only commands you give it, stored on this phone) and offers to do it — " +
             "always with the reason. Nothing leaves the phone.")
-        text("Cards on Home", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On", "Off"), if (prefs.proactiveCards) 0 else 1) { prefs.proactiveCards = it == 0; scope.launch { engine.refresh("setup") } }
-        text("Notifications", 14f, Neo.TEXT, Neo.medium)
-        chips(listOf("On — max 3 a day", "Off"), if (prefs.proactiveNotifications) 0 else 1) {
-            prefs.proactiveNotifications = it == 0; scope.launch { engine.refresh("setup") }
+        toggleRow("Cards on Home", null, prefs.proactiveCards) { prefs.proactiveCards = it; scope.launch { engine.refresh("setup") }; true }
+        toggleRow("Notifications", "At most 3 a day", prefs.proactiveNotifications) {
+            prefs.proactiveNotifications = it; scope.launch { engine.refresh("setup") }; true
         }
-        text("Quiet hours (no suggestion notifications)", 14f, Neo.TEXT, Neo.medium)
         val presets = listOf(23 * 60 to 7 * 60, 22 * 60 to 7 * 60, 0 to 8 * 60, 21 * 60 to 9 * 60)
         fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
         val cur = presets.indexOf(prefs.quietStartMin to prefs.quietEndMin)
-        chips(presets.map { "${hm(it.first)}–${hm(it.second)}" }, cur) { i ->
+        choiceRow("Quiet hours (no suggestion notifications)", presets.map { "${hm(it.first)}–${hm(it.second)}" }, cur) { i ->
             prefs.quietStartMin = presets[i].first; prefs.quietEndMin = presets[i].second
             scope.launch { engine.refresh("setup") }
         }
-        text("Calendar", 14f, Neo.TEXT, Neo.medium)
         val calOn = prefs.suggestCalendar && host.has(Manifest.permission.READ_CALENDAR)
-        chips(listOf("Off", "On — offer Do Not Disturb before meetings"), if (calOn) 1 else 0) { i ->
-            if (i == 1) host.withPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) {
-                prefs.suggestCalendar = true
-                Audit.record(Category.OTHER, "You allowed: calendar for meeting suggestions", dedupeMs = 0)
-                scope.launch { engine.refresh("setup") }
+        lateinit var cal: ToggleRow
+        cal = toggleRow("Calendar · offer Do Not Disturb before meetings", "Off by default. Reads only start and end times of the next few hours' events, on the phone.", calOn) { on ->
+            if (on) {
+                host.withPermissions(arrayOf(Manifest.permission.READ_CALENDAR)) {
+                    prefs.suggestCalendar = true
+                    Audit.record(Category.OTHER, "You allowed: calendar for meeting suggestions", dedupeMs = 0)
+                    cal.set(true)
+                    scope.launch { engine.refresh("setup") }
+                }
+                false
             } else {
                 prefs.suggestCalendar = false
                 scope.launch { engine.refresh("setup") }
+                true
             }
         }
-        muted("Off by default. Reads only start and end times of the next few hours' events, on the phone.", 12)
         val blocked = engine.neverCount()
         if (blocked > 0) pop("Show $blocked blocked suggestion(s) again", Style.SECONDARY, compact = true) {
             engine.resetNever(); host.toast("Blocked suggestions can appear again")
@@ -546,7 +581,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
     private fun privacyCard(root: LinearLayout) = root.card {
         label("Privacy · Internet log")
         muted("Skynet goes online only to download models — HTTPS, allowlist: ${NetPolicy.allAllowed.joinToString()}.")
-        val audit = text("", 13f, Neo.TEXT)
+        val audit = text("", Type.SMALL, Neo.TEXT)
         val log = column()
         suspend fun refreshAudit() {
             val a = g.netLog.audit()
@@ -554,16 +589,14 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 "Logged by Skynet: ↓${mb(a.loggedRx)} ↑≈${mb(a.loggedTxApprox)}\n" +
                 "Android's number includes TLS overhead (slightly higher). A big gap = unlogged traffic."
         }
+        val renderLog = log.pagedList<com.skynet.jarvis.net.NetLogEntry>(pageSize = 10, empty = "No network requests yet.") { e ->
+            val st = when (e.status) { 0 -> "BLOCKED"; -1 -> "FAILED"; else -> e.status.toString() }
+            mono("${auditFmt.format(Date(e.time))}  $st  ${e.url}\n  ${e.purpose} · ↓${mb(e.bytesIn)} · ${e.durationMs} ms${e.note?.let { " · $it" } ?: ""}", Space.M)
+        }
         scope.launch {
             g.netLog.observe(30).collect { entries ->
                 refreshAudit()
-                log.removeAllViews()
-                if (entries.isEmpty()) log.muted("No network requests yet.")
-                val fmt = SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault())
-                entries.forEach { e ->
-                    val st = when (e.status) { 0 -> "BLOCKED"; -1 -> "FAILED"; else -> e.status.toString() }
-                    log.mono("${fmt.format(Date(e.time))}  $st  ${e.url}\n  ${e.purpose} · ↓${mb(e.bytesIn)} · ${e.durationMs} ms${e.note?.let { " · $it" } ?: ""}", 10)
-                }
+                renderLog(entries)
             }
         }
         val grants = muted("")
@@ -589,7 +622,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
                 alarm.status(n == 0, if (n == 0) "Nothing suspicious in the last 7 days" else "$n suspicious or blocked event(s) in 7 days. See ⚠ Flagged")
             }
         }
-        val counts = text("", 12f, Neo.MUTED, Neo.mono)
+        val counts = text("", Type.CAPTION, Neo.MUTED, Neo.mono)
         scope.launch {
             Audit.dao().counts(System.currentTimeMillis() - 24L * 3600_000).collect { list ->
                 val m = list.associate { it.category to it.n }
@@ -598,18 +631,20 @@ class SetupScreen(host: MainActivity) : Screen(host) {
             }
         }
         val cats = Category.entries.toList()
-        val list = column()
         var job: Job? = null
+        lateinit var render: (List<AuditEntry>) -> Unit
         fun show(i: Int) {
             job?.cancel()
             val flow = when (i) {
-                0 -> Audit.dao().observe(60)
-                1 -> Audit.dao().observeFlagged(60)
-                else -> Audit.dao().observe(cats[i - 2].name, 60)
+                0 -> Audit.dao().observe(200)
+                1 -> Audit.dao().observeFlagged(200)
+                else -> Audit.dao().observe(cats[i - 2].name, 200)
             }
-            job = scope.launch { flow.collect { entries -> renderAudit(list, entries) } }
+            job = scope.launch { flow.collect { entries -> render(entries) } }
         }
-        chips(listOf("All", "⚠ Flagged") + cats.map { it.label }, 0) { show(it) }
+        chips(listOf("All", "⚠ Flagged") + cats.map { it.label }, 0) { show(it) } // the filter row sits above what it filters
+        // FR-42: up to 200 entries, built 15 at a time.
+        render = pagedList(pageSize = 15, empty = "Nothing recorded.") { e -> auditRow(this, e) }
         show(0)
         pop("Export all logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
         pop("Delete single entries (Memory)", Style.SECONDARY, compact = true) { host.openMemory() }
@@ -618,27 +653,24 @@ class SetupScreen(host: MainActivity) : Screen(host) {
         }
     }
 
-    private fun renderAudit(list: LinearLayout, entries: List<AuditEntry>) {
-        list.removeAllViews()
-        if (entries.isEmpty()) { list.muted("Nothing recorded."); return }
-        val fmt = SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault())
-        entries.forEach { e ->
-            val cat = runCatching { Category.valueOf(e.category) }.getOrDefault(Category.OTHER)
-            val (tag, color) = when (e.severity) {
-                Severity.BLOCKED.name -> "⛔ BLOCKED · " to Neo.CRIT
-                Severity.SUSPICIOUS.name -> "⚠ SUSPICIOUS · " to Neo.SERIOUS
-                else -> "" to Neo.MUTED
-            }
-            list.text("$tag${cat.label.uppercase()}  ·  ${fmt.format(Date(e.time))}", 10f, color, Neo.heading, tracking = 0.08f, bottomDp = 2)
-            list.text(e.what + (e.detail?.let { " — $it" } ?: ""), 13f, Neo.TEXT, bottomDp = if (e.source == null) 10 else 2)
-            e.source?.let { list.mono("by $it", 10) }
+    private val auditFmt = SimpleDateFormat("dd MMM HH:mm:ss", Locale.getDefault())
+
+    private fun auditRow(list: LinearLayout, e: AuditEntry) {
+        val cat = runCatching { Category.valueOf(e.category) }.getOrDefault(Category.OTHER)
+        val (tag, color) = when (e.severity) {
+            Severity.BLOCKED.name -> "⛔ BLOCKED · " to Neo.CRIT_TEXT
+            Severity.SUSPICIOUS.name -> "⚠ SUSPICIOUS · " to Neo.SERIOUS
+            else -> "" to Neo.MUTED
         }
+        list.text("$tag${cat.label.uppercase()}  ·  ${auditFmt.format(Date(e.time))}", Type.MICRO, color, Neo.heading, tracking = 0.08f, bottomDp = 2)
+        list.text(e.what + (e.detail?.let { " — $it" } ?: ""), Type.SMALL, Neo.TEXT, bottomDp = if (e.source == null) Space.M else 2)
+        e.source?.let { list.mono("by $it", Space.M) }
     }
 
     private fun aboutCard(root: LinearLayout) = root.card {
         label("About")
-        text("Skynet ${BuildConfig.VERSION_NAME}", 18f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
-        text("Created by ${Author.NAME}", 14f, Neo.TEXT, Neo.medium, bottomDp = 2)
+        text("Skynet ${BuildConfig.VERSION_NAME}", Type.H2, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = Space.XS)
+        text("Created by ${Author.NAME}", Type.BODY, Neo.TEXT, Neo.medium, bottomDp = Space.XS)
         muted(Author.COPYRIGHT + "\nSource: " + Author.SOURCE)
         val sha = Author.signerSha256(host)
         status(Author.isOfficialBuild(host),

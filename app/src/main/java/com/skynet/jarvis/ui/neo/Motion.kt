@@ -27,18 +27,31 @@ object Motion {
     /** Things leaving: accelerate out. */
     val EXIT = PathInterpolator(0.3f, 0f, 1f, 1f)
 
-    const val SHORT = 160L
-    const val MEDIUM = 240L
-    const val STAGGER = 40L
+    const val SHORT = Tokens.Motion.SHORT
+    const val MEDIUM = Tokens.Motion.MEDIUM
+    const val STAGGER = Tokens.Motion.STAGGER
+    /** Nothing in Skynet's own UI animates longer than this (FR-44). */
+    const val MAX = Tokens.Motion.MAX
 
-    /** False when the user turned animations off in Settings (accessibility / battery saver). */
-    fun enabled(ctx: Context): Boolean =
-        runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }
-            .getOrDefault(1f) > 0f
+    /**
+     * False when the user turned animations off in Settings (accessibility / battery saver).
+     * Read at most every 2 s (a Settings read is a binder call; this is asked on every enter()).
+     */
+    fun enabled(ctx: Context): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - checkedAt > 2_000 || checkedAt == 0L) {
+            cached = runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }
+                .getOrDefault(1f) > 0f
+            checkedAt = now
+        }
+        return cached
+    }
+    @Volatile private var cached = true
+    @Volatile private var checkedAt = 0L
 }
 
 /** Fade in while rising a few dp. Use for cards, rows, overlays appearing. */
-fun View.enter(delayMs: Long = 0, riseDp: Int = 10, durationMs: Long = Motion.MEDIUM) {
+fun View.enter(delayMs: Long = 0, riseDp: Int = Tokens.Motion.RISE_DP, durationMs: Long = Motion.MEDIUM) {
     animate().cancel()
     if (!Motion.enabled(context)) { alpha = 1f; translationY = 0f; visibility = View.VISIBLE; return }
     alpha = 0f

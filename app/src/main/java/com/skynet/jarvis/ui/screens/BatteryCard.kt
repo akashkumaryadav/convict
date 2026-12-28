@@ -28,6 +28,11 @@ import com.skynet.jarvis.ui.neo.muted
 import com.skynet.jarvis.ui.neo.pop
 import com.skynet.jarvis.ui.neo.status
 import com.skynet.jarvis.ui.neo.text
+import com.skynet.jarvis.ui.neo.title
+import com.skynet.jarvis.ui.neo.setIfChanged
+import com.skynet.jarvis.ui.neo.choiceRow
+import com.skynet.jarvis.ui.neo.toggleRow
+import com.skynet.jarvis.ui.neo.Tokens
 import com.skynet.jarvis.voice.JarvisService
 import com.skynet.jarvis.voice.WakeWordDetector
 import kotlinx.coroutines.flow.combine
@@ -55,26 +60,27 @@ fun Screen.batteryCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
         }
     }
 
-    text("Wake word", 14f, Neo.TEXT, Neo.medium)
+    // FR-43: what actually used battery, per feature, from the ledger every hold and poll reports to.
+    lastDay(this)
+
     val modes = listOf(WakeMode.SMART, WakeMode.ALWAYS, WakeMode.SCREEN_ON)
-    chips(modes.map { it.label }, modes.indexOf(prefs.wakeMode)) { prefs.wakeMode = modes[it]; PowerEngine.replan() }
-    muted("Smart: listens while the screen is on, and with the screen off only when charging, in the car or with headphones. " +
-        "The Talk button and unlocking always work. Quiet audio never reaches the recognizer in any mode.")
+    choiceRow("Wake word", modes.map { it.label }, modes.indexOf(prefs.wakeMode),
+        "Smart: listens while the screen is on, and with the screen off only when charging, in the car or with headphones. " +
+            "The Talk button and unlocking always work. Quiet audio never reaches the recognizer in any mode.") { prefs.wakeMode = modes[it]; PowerEngine.replan() }
 
-    text("AI model after screen off", 14f, Neo.TEXT, Neo.medium)
     val mins = listOf(2, 10, 30)
-    chips(mins.map { "$it min" }, mins.indexOf(prefs.llmIdleMinutes).coerceAtLeast(1)) { prefs.llmIdleMinutes = mins[it]; PowerEngine.replan() }
-    muted("Freed from memory after this long with the screen off (kept while charging). Reloads in the background when you say \"Convict\".")
+    choiceRow("AI model after screen off", mins.map { "$it min" }, mins.indexOf(prefs.llmIdleMinutes).coerceAtLeast(1),
+        "Freed from memory after this long with the screen off (kept while charging). Reloads in the background when you say \"Convict\".") {
+        prefs.llmIdleMinutes = mins[it]; PowerEngine.replan()
+    }
 
-    text("Gesture camera", 14f, Neo.TEXT, Neo.medium)
-    chips(listOf("Pause face down", "Keep on"), if (prefs.gesturePauseFaceDown) 0 else 1) { prefs.gesturePauseFaceDown = it == 0; PowerEngine.replan() }
-    muted("Always released while the screen is off. Gesture mode ends itself after 10 min without a hand.")
+    toggleRow("Pause the gesture camera face down", "Always released while the screen is off. Gesture mode ends itself after 10 min without a hand.",
+        prefs.gesturePauseFaceDown) { prefs.gesturePauseFaceDown = it; PowerEngine.replan(); true }
 
-    text("Location assistant", 14f, Neo.TEXT, Neo.medium)
-    chips(listOf("Ask when leaving home", "Off"), if (prefs.locationAssistant) 0 else 1) { prefs.locationAssistant = it == 0 }
-    chips(listOf("Suggest off at home", "Never suggest"), if (prefs.locationSuggestOff) 0 else 1) { prefs.locationSuggestOff = it == 0 }
-    muted("Leaving home (Wi-Fi lost + walking, or car connects) with location off and place triggers saved → Skynet asks to turn it on, " +
-        "and turns it back off when you're home. Location you turned on yourself is never switched off automatically.")
+    toggleRow("Location assistant · ask when leaving home", "Leaving home (Wi-Fi lost + walking, or car connects) with location off and place " +
+        "triggers saved → Skynet asks to turn it on.", prefs.locationAssistant) { prefs.locationAssistant = it; true }
+    toggleRow("Suggest turning location off at home", "Location you turned on yourself is never switched off automatically.",
+        prefs.locationSuggestOff) { prefs.locationSuggestOff = it; true }
 
     val home = muted("")
     fun showHome() {
@@ -118,4 +124,15 @@ private fun renderPower(box: LinearLayout, s: Situation, p: Plan) = with(box) {
     status(p.llmResident, "AI model — ${p.llmWhy}")
     status(if (GestureService.running) p.gestures else null, "Gesture camera — ${if (GestureService.running) p.gesturesWhy else "gesture mode off"}")
     status(p.geofences, "Geofences — ${p.geofencesWhy}${if (p.geofences) " (${PowerEngine.geofencesRegistered})" else ""}")
+}
+
+/**
+ * FR-43 · "Last 24 h": active time, starts and polls per feature (wake-word mic, gesture camera, AI model,
+ * neural voice, Voice ID, banking poller, agent sessions, location, alarms…). Idle features are left out.
+ * Shared by Setup → Battery and Debug → Battery (DRY). Refreshes only while on screen.
+ */
+fun Screen.lastDay(root: LinearLayout) = with(root) {
+    title("Last 24 h")
+    val box = mono("", Tokens.Space.M)
+    every(5_000) { box.setIfChanged(com.skynet.jarvis.core.Power.ledger.lines().joinToString("\n")) }
 }

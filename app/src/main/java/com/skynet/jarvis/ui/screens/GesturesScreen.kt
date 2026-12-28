@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
@@ -196,7 +197,7 @@ class GesturesScreen(
     // ───────────────────────── one gesture ─────────────────────────
     private fun LinearLayout.gestureCard(kind: GestureKind, map: GestureMapping) =
         card(accentTop = if (kind == preselect) Neo.ACCENT else null) {
-            text("${kind.emoji}  ${kind.label}", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
+            text("${kind.emoji}  ${kind.label}", Type.TITLE, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
             muted(kind.how + if (kind.needsArm) " · after arming (hold open palm)" else "", 10)
             mappingBlock(slot(kind))
         }
@@ -294,7 +295,7 @@ class GesturesScreen(
             hint = "e.g. open YouTube · torch on · call papa"
             setText(current)
             inputType = InputType.TYPE_CLASS_TEXT
-            setTextColor(Neo.TEXT); setHintTextColor(Neo.FAINT)
+            setTextColor(Neo.TEXT); setHintTextColor(Neo.SUBTLE)
             val p = Neo.dp(host, 20); setPadding(p, p, p, p)
         }
         AlertDialog.Builder(host, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -343,7 +344,7 @@ class GesturesScreen(
     }
 
     private fun LinearLayout.customCard(c: CustomGesture) = card {
-        text("✦  ${c.name}", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
+        text("✦  ${c.name}", Type.TITLE, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 2)
         muted(when (c.kind) {
             CustomKind.POSE -> "Hand pose · hold still briefly · " + if (c.needsArm) "after arming (hold open palm)" else "works any time"
             CustomKind.MOTION -> "Motion · draw it with your index fingertip after arming"
@@ -384,7 +385,7 @@ class GesturesScreen(
         hint = "e.g. Rock on · Circle · Check mark"
         setText(current)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        setTextColor(Neo.TEXT); setHintTextColor(Neo.FAINT)
+        setTextColor(Neo.TEXT); setHintTextColor(Neo.SUBTLE)
         val p = Neo.dp(host, 20); setPadding(p, p, p, p)
     }
 
@@ -465,7 +466,7 @@ class GesturesScreen(
             body.removeAllViews()
             body.card(accentTop = Neo.ACCENT) {
                 label(when { redo -> "Redo take ${prior.indexOfFirst { it == null } + 1}"; existing != null -> "Re-recording"; else -> "Recording" })
-                text("✦  $name", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
+                text("✦  $name", Type.TITLE, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 4)
                 muted(when (kind) {
                     CustomKind.POSE -> "Show the pose to the front camera, about an arm's length away. When the count " +
                         "reaches HOLD, keep it still for a moment. Three takes — change your hand's position a little between them."
@@ -494,7 +495,7 @@ class GesturesScreen(
                 val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.INVISIBLE }
                 val dot = View(host).apply { background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Neo.CRIT) } }
                 row.addView(dot, LinearLayout.LayoutParams(Neo.dp(host, 10), Neo.dp(host, 10)).apply { rightMargin = Neo.dp(host, 8) })
-                row.addView(android.widget.TextView(host).apply { text = "REC"; textSize = 11f; typeface = Neo.bold; letterSpacing = 0.14f; setTextColor(Neo.TEXT) },
+                row.addView(android.widget.TextView(host).apply { text = "REC"; textSize = Type.LABEL; typeface = Neo.bold; letterSpacing = 0.14f; setTextColor(Neo.TEXT) },
                     LinearLayout.LayoutParams(-2, -2).apply { rightMargin = Neo.dp(host, 10) })
                 val tl = RecTimeline(host)
                 row.addView(tl, LinearLayout.LayoutParams(0, Neo.dp(host, 6), 1f))
@@ -701,7 +702,7 @@ class GesturesScreen(
         body.removeAllViews()
         body.card(accentTop = if (blocked != null) Neo.CRIT else Neo.ACCENT) {
             label("Review")
-            text("✦  $name", 17f, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 6)
+            text("✦  $name", Type.TITLE, Neo.TEXT, Neo.heading, caps = true, tracking = 0.06f, bottomDp = 6)
             status(
                 when (draft.consistency) { Consistency.GOOD -> true; Consistency.OK -> null; Consistency.POOR -> false },
                 draft.consistency.label, 4,

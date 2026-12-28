@@ -39,6 +39,12 @@ import com.skynet.jarvis.ui.neo.NeoPopButton
 import com.skynet.jarvis.ui.neo.NeoPopButton.Style
 import com.skynet.jarvis.ui.neo.add
 import com.skynet.jarvis.ui.neo.card
+import com.skynet.jarvis.ui.neo.Tokens
+import com.skynet.jarvis.ui.neo.ToggleRow
+import com.skynet.jarvis.ui.neo.toggleRow
+import com.skynet.jarvis.ui.neo.setIfChanged
+import com.skynet.jarvis.ui.FrameMonitor
+import com.skynet.jarvis.core.FrameStats
 import com.skynet.jarvis.ui.neo.chips
 import com.skynet.jarvis.ui.neo.column
 import com.skynet.jarvis.ui.neo.h1
@@ -53,6 +59,8 @@ import com.skynet.jarvis.voice.JarvisService
 import com.skynet.jarvis.voice.SpeechInput
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,7 +68,7 @@ import java.util.Locale
 
 /** See what Skynet sees, test each sense in isolation, and simulate events — without side effects by default. */
 class DebugScreen(host: MainActivity) : Screen(host) {
-    private val tabs = listOf("Gestures", "Command", "Voice", "Senses", "SMS parser", "Log")
+    private val tabs = listOf("Gestures", "Command", "Voice", "Senses", "SMS parser", "Log", "Frames", "Battery")
     private var tab = 0
     private var tracker: HandTracker? = null
     private val main = Handler(Looper.getMainLooper())
@@ -70,9 +78,36 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         h1("What's working")
         muted("Test each part on its own. Dry run is on by default — nothing gets performed.", 16)
         lateinit var content: LinearLayout
-        chips(tabs, tab) { i -> tab = i; stopCamera(); content.removeAllViews(); content.renderTab() }
+        screenScope = scope
+        chips(tabs, tab) { i -> tab = i; stopCamera(); content.removeAllViews(); newTabScope(); content.renderTab() }
         content = column()
+        newTabScope()
         content.renderTab()
+    }
+
+    /** Each Debug tab gets its own child scope: leaving a tab stops its loops and collectors (they used to keep running). */
+    private var screenScope: kotlinx.coroutines.CoroutineScope? = null
+    private var tabJob: kotlinx.coroutines.Job? = null
+    private fun newTabScope() {
+        val parent = screenScope ?: return
+        tabJob?.cancel()
+        val job = kotlinx.coroutines.SupervisorJob(parent.coroutineContext[kotlinx.coroutines.Job])
+        tabJob = job
+        scope = kotlinx.coroutines.CoroutineScope(parent.coroutineContext + job)
+    }
+
+    /** Status lines that refresh every second while shown, rebuilt only when something changed. */
+    private fun LinearLayout.liveStatus(lines: () -> List<Pair<Boolean?, String>>) {
+        val box = column()
+        var last: List<Pair<Boolean?, String>>? = null
+        every(1_000) {
+            val now = lines()
+            if (now != last) {
+                last = now
+                box.removeAllViews()
+                now.forEachIndexed { i, (ok, t) -> box.status(ok, t, if (i == now.size - 1) Tokens.Space.M else Tokens.Space.S) }
+            }
+        }
     }
 
     override fun onHide() = stopCamera()
@@ -83,7 +118,9 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         2 -> voice()
         3 -> senses()
         4 -> parser()
-        else -> log()
+        5 -> log()
+        6 -> frames()
+        else -> battery()
     }
 
     // ───────────────────────── Gestures ─────────────────────────
@@ -324,17 +361,14 @@ class DebugScreen(host: MainActivity) : Screen(host) {
 
     // ───────────────────────── Voice ─────────────────────────
     private fun LinearLayout.voice() {
-        val st = column()
-        scope.launch {
-            while (isActive) {
-                st.removeAllViews()
-                st.status(JarvisService.running, "Listening service ${if (JarvisService.running) "running" else "stopped"}")
-                val wake = g.models.state.value[com.skynet.jarvis.models.ModelKind.WAKE]
-                st.status(wake is com.skynet.jarvis.models.ModelState.Installed, "Wake-word model ${if (wake is com.skynet.jarvis.models.ModelState.Installed) "installed" else "missing"}")
-                st.status(g.llm.available, "Brain (LLM) ${if (g.llm.available) "installed" else "missing — simple commands only"} · ${g.llm.status.label()}")
-                st.status(true, "Speech language: ${g.prefs.speechLang}", 14)
-                delay(1000)
-            }
+        liveStatus {
+            val wake = g.models.state.value[com.skynet.jarvis.models.ModelKind.WAKE]
+            listOf(
+                JarvisService.running to "Listening service ${if (JarvisService.running) "running" else "stopped"}",
+                (wake is com.skynet.jarvis.models.ModelState.Installed) to "Wake-word model ${if (wake is com.skynet.jarvis.models.ModelState.Installed) "installed" else "missing"}",
+                g.llm.available to "Brain (LLM) ${if (g.llm.available) "installed" else "missing — simple commands only"} · ${g.llm.status.label()}",
+                true to "Speech language: ${g.prefs.speechLang}",
+            )
         }
         pop("Simulate wake word (full voice turn)", Style.PRIMARY, compact = true) {
             host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host, talk = true) }
@@ -345,23 +379,20 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         label("Voice activity")
         val lines = mono("")
         scope.launch {
-            DebugLog.entries.collect { all -> lines.text = format(all.filter { it.tag == "VOICE" || it.tag == "BRAIN" }.take(12)).ifEmpty { "Nothing yet — say “Convict”." } }
+            DebugLog.entries.throttled().collect { all -> lines.setIfChanged(format(all.filter { it.tag == "VOICE" || it.tag == "BRAIN" }.take(12)).ifEmpty { "Nothing yet — say “Convict”." }) }
         }
     }
 
     // ───────────────────────── Senses + simulator ─────────────────────────
     private fun LinearLayout.senses() {
-        val live = column()
-        scope.launch {
-            while (isActive) {
-                live.removeAllViews()
-                val a11y = JarvisAccessibilityService.instance
-                live.status(a11y != null, "Accessibility ${if (a11y != null) "on — app in front: ${a11y.foregroundPackage.ifBlank { "?" }}" else "off"}")
-                live.status(NotificationManagerCompat.getEnabledListenerPackages(host).contains(host.packageName), "Notification access")
-                live.status(GestureService.running, "Gesture service ${if (GestureService.running) "running" else "stopped"}")
-                live.status(JarvisService.running, "Listening service (also watches call state)", 14)
-                delay(1000)
-            }
+        liveStatus {
+            val a11y = JarvisAccessibilityService.instance
+            listOf(
+                (a11y != null) to "Accessibility ${if (a11y != null) "on — app in front: ${a11y.foregroundPackage.ifBlank { "?" }}" else "off"}",
+                NotificationManagerCompat.getEnabledListenerPackages(host).contains(host.packageName) to "Notification access",
+                GestureService.running to "Gesture service ${if (GestureService.running) "running" else "stopped"}",
+                JarvisService.running to "Listening service (also watches call state)",
+            )
         }
         card {
             label("Test Skynet's hands")
@@ -418,7 +449,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         lateinit var lines: TextView
         fun render(all: List<DebugLog.Entry>) {
             val shown = if (f == 0) all else all.filter { it.tag == filters[f] }
-            lines.text = format(shown.take(80)).ifEmpty { "No entries yet." }
+            lines.setIfChanged(format(shown.take(80)).ifEmpty { "No entries yet." })
         }
         heldResources()
         pop("Export logs to a file", Style.LIGHT, compact = true) { host.exportLogs() }
@@ -437,24 +468,55 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         chips(filters, 0) { i -> f = i; render(DebugLog.entries.value) } // filter row above what it filters
         pop("Clear", Style.SECONDARY, compact = true) { DebugLog.clear() }
         lines = mono("")
-        scope.launch { DebugLog.entries.collect(::render) }
+        // A busy log re-lays out one long text: at most 4 times a second, not on every line logged.
+        scope.launch { DebugLog.entries.throttled().collect(::render) }
     }
 
     /** FR-25: what Skynet holds right now (mic, camera, audio focus, model, sensors…) and any leaks. */
     private fun LinearLayout.heldResources() {
         label("Held resources")
         val box = mono("")
-        scope.launch {
-            while (isActive) {
-                val leaks = Resources.checkLeaks()
-                box.text = Resources.summary() +
-                    if (leaks.isEmpty()) "" else "\n⚠ over budget: " + leaks.joinToString { "${it.kind}/${it.owner}" }
-                delay(1000)
-            }
+        every(1_000) {
+            val leaks = Resources.checkLeaks()
+            box.setIfChanged(Resources.summary() +
+                if (leaks.isEmpty()) "" else "\n⚠ over budget: " + leaks.joinToString { "${it.kind}/${it.owner}" })
         }
         pop("Release all (as Stop does)", Style.SECONDARY, compact = true) {
             host.toast("Released ${Resources.releaseAll("debug: release all")}")
         }
+    }
+
+    // ───────────────────────── Frames (FR-42) ─────────────────────────
+    private fun LinearLayout.frames() {
+        muted("Frame times per screen and overlay. Measuring uses Android's frame metrics for Skynet's screens and a vsync " +
+            "probe for the task card; it stops by itself after 5 minutes. The agent cursor is always counted (it runs its own loop).", Tokens.Space.M)
+        lateinit var measure: ToggleRow
+        measure = toggleRow("Measure frames", "Then use Skynet normally (switch tabs, scroll, run a task)", FrameMonitor.on) { on ->
+            if (on) FrameMonitor.start() else FrameMonitor.stop(); true
+        }
+        val box = mono("", Tokens.Space.M)
+        val verdict = column()
+        var lastVerdict: String? = null
+        every(1_000) {
+            measure.set(FrameMonitor.on)
+            val all = FrameStats.shared.summaries()
+            box.setIfChanged(if (all.isEmpty()) "No frames yet." else all.joinToString("\n") { it.line() })
+            val v = all.joinToString { "${it.tag}:${it.meetsBudget}" }
+            if (v != lastVerdict) {
+                lastVerdict = v
+                verdict.removeAllViews()
+                all.forEach { verdict.status(it.meetsBudget, "${it.tag}: p95 ${"%.1f".format(it.p95Ms)} ms " + if (it.meetsBudget) "· within 16.6 ms" else "· over budget") }
+            }
+        }
+        pop("Reset", Style.SECONDARY, compact = true, bottomDp = 0) { FrameStats.shared.reset(); box.text = "No frames yet." }
+    }
+
+    // ───────────────────────── Battery (FR-43) ─────────────────────────
+    private fun LinearLayout.battery() {
+        muted("Per feature, the last 24 hours: time it held the mic, camera, model or a poller, how often it started, and polls / alarms. " +
+            "Features that did nothing are not listed. Kept on this phone only.", Tokens.Space.M)
+        lastDay(this)
+        heldResources()
     }
 
     private fun format(entries: List<DebugLog.Entry>): String {
@@ -463,3 +525,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
         return entries.joinToString("\n") { "${fmt.format(Date(it.time))} ${it.tag.padEnd(7)} ${it.text(private)}" }
     }
 }
+
+/** At most one emission per 250 ms, always ending on the latest (DebugLog can emit per line). */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+private fun <T> kotlinx.coroutines.flow.Flow<T>.throttled(): kotlinx.coroutines.flow.Flow<T> = conflate().onEach { kotlinx.coroutines.delay(250) }

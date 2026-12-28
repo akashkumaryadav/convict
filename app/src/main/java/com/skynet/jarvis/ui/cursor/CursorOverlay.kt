@@ -52,7 +52,7 @@ object CursorOverlay {
     private var air: AirSource? = null
     private var airDragging = false
 
-    private val frame = Choreographer.FrameCallback { nanos -> onFrame(nanos / 1_000_000) }
+    private val frame = Choreographer.FrameCallback { nanos -> com.skynet.jarvis.ui.FrameMonitor.cursorFrame(nanos); onFrame(nanos / 1_000_000) }
     private val wake = Runnable { onFrame(SystemClock.uptimeMillis()) }
 
     val showing: Boolean get() = root != null
@@ -139,7 +139,7 @@ object CursorOverlay {
         main.removeCallbacks(wake)
         val src = air
         if (c.needsFrames || (src != null && src.visible)) schedule()
-        else c.nextWakeAt()?.let { main.postAtTime(wake, it) }
+        else { com.skynet.jarvis.ui.FrameMonitor.cursorIdle(); c.nextWakeAt()?.let { main.postAtTime(wake, it) } }
     }
 
     private fun schedule() {

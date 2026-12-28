@@ -7,7 +7,6 @@ package com.skynet.jarvis.skills
 import android.animation.Animator
 import android.content.Context
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -72,7 +71,7 @@ object RecordingCard {
 
     private fun recording() {
         heading.text = "● Recording"
-        heading.setTextColor(Neo.CRIT)
+        heading.setTextColor(Neo.CRIT_TEXT)
         field.visibility = View.GONE
         primary.label = "Done"; secondary.label = "Cancel"
         primary.setOnClickListener { flow?.done("en") }
@@ -113,27 +112,28 @@ object RecordingCard {
         val d = { v: Number -> Neo.dp(ctx, v) }
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(Neo.SURFACE); setStroke(d(1), Neo.STROKE) }
-            setPadding(d(16), d(12), d(16), d(12))
-            elevation = d(6).toFloat()
+            background = Neo.box(Neo.SURFACE, Neo.STROKE, com.skynet.jarvis.ui.neo.Tokens.Stroke.HAIRLINE, ctx, radiusDp = com.skynet.jarvis.ui.neo.Tokens.Radius.FLOATING)
+            setPadding(d(com.skynet.jarvis.ui.neo.Tokens.Space.L), d(com.skynet.jarvis.ui.neo.Tokens.Space.M), d(com.skynet.jarvis.ui.neo.Tokens.Space.L), d(com.skynet.jarvis.ui.neo.Tokens.Space.M))
+            elevation = d(com.skynet.jarvis.ui.neo.Tokens.Elevation.FLOATING).toFloat()
         }
-        heading = TextView(ctx).apply { textSize = 11f; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.18f }
-        sub = TextView(ctx).apply { textSize = 13f; setTextColor(Neo.MUTED); typeface = Neo.body; setLineSpacing(0f, 1.15f) }
+        heading = TextView(ctx).apply { textSize = com.skynet.jarvis.ui.neo.Tokens.Type.LABEL; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.18f }
+        sub = TextView(ctx).apply { textSize = com.skynet.jarvis.ui.neo.Tokens.Type.SMALL; setTextColor(Neo.MUTED); typeface = Neo.body; setLineSpacing(0f, 1.15f) }
         field = EditText(ctx).apply {
-            hint = "e.g. search lofi on YouTube"; setTextColor(Neo.TEXT); setHintTextColor(Neo.FAINT); textSize = 15f
-            background = Neo.box(Neo.SURFACE_2, Neo.STROKE, 1, ctx); setPadding(d(12), d(10), d(12), d(10))
+            hint = "e.g. search lofi on YouTube"; setTextColor(Neo.TEXT); setHintTextColor(Neo.SUBTLE); textSize = com.skynet.jarvis.ui.neo.Tokens.Type.LEAD
+            background = Neo.box(Neo.SURFACE_2, Neo.STROKE, com.skynet.jarvis.ui.neo.Tokens.Stroke.HAIRLINE, ctx); setPadding(d(com.skynet.jarvis.ui.neo.Tokens.Space.M), d(com.skynet.jarvis.ui.neo.Tokens.Space.M), d(com.skynet.jarvis.ui.neo.Tokens.Space.M), d(com.skynet.jarvis.ui.neo.Tokens.Space.M))
+            minHeight = d(com.skynet.jarvis.ui.neo.Tokens.TOUCH_MIN_DP)
             imeOptions = EditorInfo.IME_ACTION_DONE; isSingleLine = true
         }
         primary = NeoPopButton(ctx, "Done", NeoPopButton.Style.PRIMARY, compact = true)
         secondary = NeoPopButton(ctx, "Cancel", NeoPopButton.Style.SECONDARY, compact = true)
         val full = { b: Int -> LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(b) } }
-        card.addView(heading, full(4))
-        card.addView(sub, full(10))
-        card.addView(field, full(10))
+        card.addView(heading, full(com.skynet.jarvis.ui.neo.Tokens.Space.XS))
+        card.addView(sub, full(com.skynet.jarvis.ui.neo.Tokens.Space.M))
+        card.addView(field, full(com.skynet.jarvis.ui.neo.Tokens.Space.M))
         val buttons = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         // 48 dp touch targets.
-        buttons.addView(secondary, LinearLayout.LayoutParams(0, d(48), 1f).apply { marginEnd = d(10) })
-        buttons.addView(primary, LinearLayout.LayoutParams(0, d(48), 1f))
+        buttons.addView(secondary, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = d(com.skynet.jarvis.ui.neo.Tokens.Space.M) })
+        buttons.addView(primary, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(buttons, full(0))
 
         val bounds = w.currentWindowMetrics

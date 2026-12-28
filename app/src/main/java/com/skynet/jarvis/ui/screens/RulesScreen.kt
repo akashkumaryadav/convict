@@ -4,6 +4,9 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.title
+import com.skynet.jarvis.ui.neo.emptyState
 import com.skynet.jarvis.exec.Approval
 import com.skynet.jarvis.exec.Request
 import com.skynet.jarvis.exec.Risk
@@ -73,7 +76,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
                         return@launch
                     }
                     preview.label("Skynet understood (${a.source}, ${a.millis} ms)", Neo.ACCENT)
-                    preview.text(a.description ?: "", 16f, Neo.TEXT, Neo.medium, bottomDp = 12)
+                    preview.text(a.description ?: "", Type.LEAD, Neo.TEXT, Neo.medium, bottomDp = 12)
                     preview.pop("Confirm", Style.LIGHT, compact = true) {
                         scope.launch {
                             val reply = g.router.execute(rule, a.lang)
@@ -90,7 +93,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
         muted("Say a phrase, Skynet runs the steps in order. Messages and calls still ask first.", 10)
         editorHost = column().apply { smoothList() }
         val newBtn = pop("New routine", Style.PRIMARY, compact = true, bottomDp = 14) { openEditor(null) }
-        val routineEmpty = column().muted("No routines yet. Try: “when I say movie night, open YouTube and set volume to 8”.", 14)
+        val routineEmpty = column().emptyState("No routines yet. Try: “when I say movie night, open YouTube and set volume to 8”.", 14)
         val routines = column().apply { smoothList() }
         val routineRows = KeyedRows<Rule>(routines, { it.id }) { r -> routineCard(routines, r) }
 
@@ -99,7 +102,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
             "Your skills are listed in Memory.", 14)
 
         label("Active automations", bottomDp = 10)
-        val empty = column().muted("No automations yet.", 14)
+        val empty = column().emptyState("No automations yet.", 14)
         val list = column().apply { smoothList() }
         val ruleRows = KeyedRows<Rule>(list, { it.id }) { r -> ruleCard(list, r) }
         scope.launch {
@@ -125,7 +128,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
 
     private fun ruleCard(list: LinearLayout, r: Rule): View = detachedRow(host) {
         card(accentTop = if (r.enabled) null else Neo.FAINT) {
-            label(Describe.trigger(r.trigger) + if (r.enabled) "" else "  ·  paused", if (r.enabled) Neo.MUTED else Neo.FAINT)
+            label(Describe.trigger(r.trigger) + if (r.enabled) "" else "  ·  paused", if (r.enabled) Neo.MUTED else Neo.SUBTLE)
             text(r.actions.joinToString("\n") { "→  " + Describe.action(it) }, 15f, if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.medium, bottomDp = 8)
             val tags = buildList {
                 if (!r.enabled) add("Paused")
@@ -141,7 +144,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
     private fun routineCard(list: LinearLayout, r: Rule): View = detachedRow(host) {
         card(accentTop = if (r.enabled) Neo.ACCENT else Neo.FAINT) {
             val phrases = (r.trigger as Trigger.Phrase).phrases
-            label(if (r.enabled) "Routine · say" else "Routine · paused", if (r.enabled) Neo.MUTED else Neo.FAINT)
+            label(if (r.enabled) "Routine · say" else "Routine · paused", if (r.enabled) Neo.MUTED else Neo.SUBTLE)
             text(phrases.joinToString("  ·  ") { "“$it”" }, 18f, if (r.enabled) Neo.TEXT else Neo.MUTED, Neo.heading, bottomDp = 8)
             r.actions.forEachIndexed { i, a ->
                 text("${i + 1}  ${Describe.action(a)}" + if (Risk.of(a).needsReview) "  · asks first" else "", 14f,
@@ -187,14 +190,14 @@ class RulesScreen(host: MainActivity) : Screen(host) {
         editor = detachedRow(host) {
             card(accentTop = Neo.ACCENT) {
                 label(if (existing == null) "New routine" else "Edit routine")
-                text("When I say…", 14f, Neo.TEXT, Neo.medium)
+                title("When I say…")
                 val phraseIn = input("movie night, film time, मूवी नाइट")
                 existing?.let { phraseIn.setText((it.trigger as Trigger.Phrase).phrases.joinToString(", ")) }
                 muted("Several phrases? Separate them with commas. Any language or script.", 12)
 
-                text("…do these steps, in order", 14f, Neo.TEXT, Neo.medium)
+                title("…do these steps, in order")
                 val stepList = column().apply { smoothList() }
-                val noSteps = muted("No steps yet — add one below.", 10)
+                val noSteps = emptyState("No steps yet — add one below.", 10)
                 fun renumber() {
                     for (i in 0 until stepList.childCount) (stepList.getChildAt(i).tag as? TextView)?.text =
                         "${i + 1}  ${Describe.action(steps[i])}" + if (Risk.of(steps[i]).needsReview) "  · asks first" else ""
@@ -207,11 +210,11 @@ class RulesScreen(host: MainActivity) : Screen(host) {
                         val p = Neo.dp(host, 10); setPadding(p, p / 2, p / 2, p / 2)
                         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Neo.dp(host, 6) }
                     }
-                    val t = TextView(host).apply { setTextColor(Neo.TEXT); textSize = 14f; typeface = Neo.medium }
+                    val t = TextView(host).apply { setTextColor(Neo.TEXT); textSize = Type.BODY; typeface = Neo.medium }
                     row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
                     row.tag = t
                     fun icon(glyph: String, desc: String, onClick: () -> Unit) = row.addView(TextView(host).apply {
-                        text = glyph; contentDescription = desc; setTextColor(Neo.MUTED); textSize = 16f; gravity = Gravity.CENTER
+                        text = glyph; contentDescription = desc; setTextColor(Neo.MUTED); textSize = Type.LEAD; gravity = Gravity.CENTER
                         val p = Neo.dp(host, 10); setPadding(p, p / 2, p, p / 2)
                         setOnClickListener { onClick() }
                     })
@@ -244,7 +247,7 @@ class RulesScreen(host: MainActivity) : Screen(host) {
                 val form = column().apply { smoothList() }
                 chips(stepTypes, selected = -1) { i -> showForm(form, stepTypes[i], ::addStep) }
 
-                text("Status", 14f, Neo.TEXT, Neo.medium)
+                title("Status")
                 var enabled = existing?.enabled ?: true
                 chips(listOf("On", "Paused"), if (enabled) 0 else 1) { enabled = it == 0 }
                 val msg = muted("", 8).apply { visibility = View.GONE }

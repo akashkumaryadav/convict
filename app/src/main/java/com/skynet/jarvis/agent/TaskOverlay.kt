@@ -43,6 +43,9 @@ object TaskOverlay {
     private var dismissedTask = -1
     private var leaving = false
     private val collapse = Runnable { hide() }
+    /** FR-42: frame times while the card is up, only when Debug → Frames is measuring. */
+    private val frames = com.skynet.jarvis.ui.FrameMonitor.OverlayProbe("task card")
+    private val loc = IntArray(2)
 
     /** Screen bounds of the card while it is shown (for gesture pass-through). */
     @Volatile var bounds: Rect? = null
@@ -113,9 +116,12 @@ object TaskOverlay {
             w.addView(v, p)
             wm = w; card = v; lp = p; leaving = false
             v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                val loc = IntArray(2); view.getLocationOnScreen(loc)
-                bounds = Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
+                view.getLocationOnScreen(loc)
+                val b = bounds
+                if (b == null || b.left != loc[0] || b.top != loc[1] || b.width() != view.width || b.height() != view.height)
+                    bounds = Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
             }
+            frames.visible(true)
             v.alpha = 0f
             v.post { v.enter(riseDp = 12) }
             DebugLog.log("CARD", "shown (${if (viaA11y) "accessibility overlay" else "app overlay"})")
@@ -142,6 +148,7 @@ object TaskOverlay {
         main.removeCallbacks(collapse)
         val v = card
         card = null; boundTask = null; bounds = null; leaving = false
+        frames.visible(false)
         if (v != null) runCatching { wm?.removeViewImmediate(v) }
         wm = null; lp = null
     }
@@ -202,5 +209,5 @@ object TaskOverlay {
         return y
     }
 
-    private const val MARGIN_DP = 12
+    private const val MARGIN_DP = com.skynet.jarvis.ui.neo.Tokens.Space.M
 }

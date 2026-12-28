@@ -22,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.skynet.jarvis.ui.neo.Motion
 import com.skynet.jarvis.ui.neo.Neo
+import com.skynet.jarvis.ui.neo.Tokens
 import com.skynet.jarvis.ui.neo.NeoPopButton
 import com.skynet.jarvis.ui.neo.breathe
 import com.skynet.jarvis.ui.neo.enter
@@ -51,14 +52,14 @@ class TaskCardView(
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Neo.ACCENT) }
     }
     private val status = TextView(ctx).apply {
-        textSize = 10.5f; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.18f; setTextColor(Neo.MUTED)
+        textSize = Tokens.Type.MICRO; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.18f; setTextColor(Neo.MUTED)
     }
     private val title = TextView(ctx).apply {
-        textSize = 15f; typeface = Neo.medium; setTextColor(Neo.TEXT); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        textSize = Tokens.Type.LEAD; typeface = Neo.medium; setTextColor(Neo.TEXT); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
     }
     private val close = TextView(ctx).apply {
         text = "×"; textSize = 20f; setTextColor(Neo.MUTED); gravity = Gravity.CENTER
-        contentDescription = "Dismiss"
+        contentDescription = "Dismiss task card"
         setOnClickListener { onDismiss() }
     }
     private val wave = Wave(ctx)
@@ -80,9 +81,9 @@ class TaskCardView(
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
-            cornerRadius = dp(20).toFloat(); setColor(Neo.SURFACE); setStroke(dp(1), Neo.STROKE)
+            cornerRadius = dp(Tokens.Radius.FLOATING).toFloat(); setColor(Neo.SURFACE); setStroke(dp(Tokens.Stroke.HAIRLINE), Neo.STROKE)
         }
-        elevation = dp(8).toFloat()
+        elevation = dp(Tokens.Elevation.FLOATING).toFloat()
         val p = dp(16); setPadding(p, dp(14), dp(10), p)
 
         val header = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -91,7 +92,7 @@ class TaskCardView(
         col.addView(status)
         col.addView(title)
         header.addView(col, LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(close, LayoutParams(dp(36), dp(36)))
+        header.addView(close, LayoutParams(dp(Tokens.TOUCH_MIN_DP), dp(Tokens.TOUCH_MIN_DP)))
         addView(header, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val inner = LinearLayout(ctx).apply { orientation = VERTICAL; setPadding(dp(22), 0, dp(6), 0) }
@@ -287,7 +288,7 @@ class TaskCardView(
                 StepState.RUNNING -> Triple("●", Neo.ACCENT, Neo.TEXT)
                 StepState.DONE -> Triple("✓", Neo.ACCENT, Neo.TEXT)
                 StepState.FAILED -> Triple("✕", MUTED_RED, MUTED_RED)
-                StepState.SKIPPED -> Triple("–", Neo.FAINT, Neo.FAINT)
+                StepState.SKIPPED -> Triple("–", Neo.FAINT, Neo.SUBTLE)
             }
             glyph.text = g; glyph.setTextColor(gc); label.setTextColor(lc)
             when (s.state) {
@@ -303,6 +304,8 @@ class TaskCardView(
     /** Subtle listening waveform: five soft lime bars, animated only while listening. */
     private class Wave(ctx: Context) : View(ctx) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.ACCENT }
+        private val barW = Neo.dp(ctx, 4).toFloat()
+        private val gap = Neo.dp(ctx, 5).toFloat()
         private var phase = 0f
         private var anim: ValueAnimator? = null
         var running = false
@@ -322,8 +325,7 @@ class TaskCardView(
 
         override fun onDraw(c: Canvas) {
             val n = 5
-            val w = Neo.dp(context, 4).toFloat()
-            val gap = Neo.dp(context, 5).toFloat()
+            val w = barW
             val cy = height / 2f
             var x = 0f
             for (i in 0 until n) {
@@ -339,7 +341,7 @@ class TaskCardView(
     }
 
     companion object {
-        /** Failure tone that sits in the dark style (not an alarm red). */
-        val MUTED_RED: Int = Neo.towardSurface(Neo.CRIT, 0.22f)
+        /** Failure text: the red text ink (≥ 4.5:1 on the card; ContrastTest). */
+        const val MUTED_RED: Int = Neo.CRIT_TEXT
     }
 }

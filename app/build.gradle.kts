@@ -25,7 +25,12 @@ android {
     }
 
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            // FR-42: ART ignores Baseline Profiles in debuggable apps. A release build signed with the same
+            // (debug) key installs over app-debug.apk's data-compatible signer and gets the profile.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     compileOptions {
@@ -44,6 +49,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    // FR-42: installs the hand-written Baseline Profile (src/main/baseline-prof.txt) on first launch — sideloaded
+    // APKs get no Play cloud profile, so startup and first frames would otherwise run interpreted/JIT.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")

@@ -19,7 +19,7 @@ enum class PowerFeature(val label: String) {
     WATCH_ME("Watch me recorder"),
     LOCATION("Location fixes"),
     SENSORS("Motion sensors"),
-    SUGGESTIONS("Suggestions · alarms"),
+    SUGGESTIONS("Suggestion & routine alarms"),
     OTHER("Other");
 
     companion object {

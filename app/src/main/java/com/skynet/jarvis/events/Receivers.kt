@@ -35,6 +35,7 @@ class SmsReceiver : BroadcastReceiver() {
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(EXTRA_RULE_ID) ?: return
+        com.skynet.jarvis.core.Power.count(com.skynet.jarvis.core.PowerFeature.SUGGESTIONS) // a routine's alarm woke Skynet
         dispatchAsync { events.dispatch(Event.TimeFired(id)) }
     }
 
@@ -44,6 +45,7 @@ class AlarmReceiver : BroadcastReceiver() {
 class GeofenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ev = GeofencingEvent.fromIntent(intent) ?: return
+        com.skynet.jarvis.core.Power.count(com.skynet.jarvis.core.PowerFeature.LOCATION)
         if (ev.hasError() || ev.geofenceTransition != Geofence.GEOFENCE_TRANSITION_ENTER) return
         val names = ev.triggeringGeofences.orEmpty().map { it.requestId }
         dispatchAsync { names.forEach { events.dispatch(Event.PlaceEntered(it)) } }

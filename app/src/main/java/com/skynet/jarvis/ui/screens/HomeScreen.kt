@@ -22,9 +22,15 @@ import com.skynet.jarvis.ui.neo.label
 import com.skynet.jarvis.ui.neo.muted
 import com.skynet.jarvis.ui.neo.pop
 import com.skynet.jarvis.ui.neo.text
+import com.skynet.jarvis.ui.neo.ToggleRow
+import com.skynet.jarvis.ui.neo.Tokens.Space
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.buttonRow
+import com.skynet.jarvis.ui.neo.emptyState
+import com.skynet.jarvis.ui.neo.glyphText
+import com.skynet.jarvis.ui.neo.setIfChanged
+import com.skynet.jarvis.ui.neo.toggleRow
 import com.skynet.jarvis.voice.JarvisService
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import android.view.View
 import com.skynet.jarvis.suggest.Suggestion
@@ -36,59 +42,56 @@ import java.time.LocalTime
 
 class HomeScreen(host: MainActivity) : Screen(host) {
 
+    /**
+     * FR-44 hierarchy: status → Tap to talk → what's happening (live task / last receipt, suggestions) →
+     * shortcuts → spending; then typed questions, automations and recent receipts.
+     */
     override fun build(root: LinearLayout): Unit = with(root) {
         label(greeting())
         h1("Say “Convict”")
-        muted("or tap below  ·  English · हिन्दी · Hinglish", 22)
+        muted("or tap below  ·  English · हिन्दी · Hinglish", Space.L)
 
-        pop("Tap to talk") {
+        // 1 · Status: what is on, as switches.
+        lateinit var listen: ToggleRow
+        lateinit var gestures: ToggleRow
+        card {
+            listen = toggleRow("Wake word", listenText(), JarvisService.running) { want ->
+                if (!want) { host.stopService(Intent(host, JarvisService::class.java)); true }
+                else { host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host) }; host.has(Manifest.permission.RECORD_AUDIO) }
+            }
+            gestures = toggleRow("Hand gestures", gesturesText(), GestureService.running, bottomDp = 0) { want ->
+                if (!want) { host.stopService(Intent(host, GestureService::class.java)); true }
+                else {
+                    host.withPermissions(arrayOf(Manifest.permission.CAMERA)) { host.startForegroundService(Intent(host, GestureService::class.java)) }
+                    host.has(Manifest.permission.CAMERA)
+                }
+            }
+        }
+        // The services have no change feed: re-check while Home is on screen (never in the background).
+        every(700) {
+            listen.set(JarvisService.running); listen.subtitle(listenText())
+            gestures.set(GestureService.running); gestures.subtitle(gesturesText())
+        }
+
+        // 2 · Talk.
+        pop("Tap to talk", bottomDp = Space.L) {
             host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host, talk = true) }
         }
 
-        val listen = pop("", Style.SECONDARY) {
-            if (JarvisService.running) host.stopService(Intent(host, JarvisService::class.java))
-            else host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host) }
-        }
-        val gestures = pop("", Style.SECONDARY, bottomDp = 8) {
-            if (GestureService.running) host.stopService(Intent(host, GestureService::class.java))
-            else host.withPermissions(arrayOf(Manifest.permission.CAMERA)) {
-                host.startForegroundService(Intent(host, GestureService::class.java))
-            }
-        }
-        pop("Gesture map", Style.SECONDARY, compact = true, bottomDp = 22) { host.openGestures() }
-        scope.launch {
-            while (isActive) {
-                listen.label = when {
-                    !JarvisService.running -> "○ Not listening — tap to start"
-                    com.skynet.jarvis.voice.VoiceSession.conversationOpen -> "● Conversation open — just speak"
-                    else -> "● Listening — tap to stop"
-                }
-                gestures.label = if (GestureService.running) "✋ Gestures on — tap to stop" else "✋ Gestures off — tap to start"
-                delay(700)
-            }
-        }
-
+        // 3 · What's happening.
+        happening(this)
         forYou(this)
 
-        card(accentTop = Neo.ACCENT) {
-            label("Ask Skynet")
-            val q = input("“kitna kharcha hua is mahine?”")
-            val answer = text("", 15f, Neo.TEXT, bottomDp = 10)
-            pop("Send", Style.LIGHT, compact = true, bottomDp = 0) {
-                val t = q.text.toString().trim()
-                if (t.isEmpty()) return@pop
-                answer.text = "…"
-                scope.launch {
-                    answer.text = g.router.handle(t) { question -> answer.text = "$question  → auto-yes (typed)"; "yes" }
-                }
-            }
-        }
+        // 4 · Shortcuts.
+        label("Shortcuts")
+        buttonRow("Gesture map" to { host.openGestures() }, "Memory" to { host.openMemory() }, "Receipts" to { host.openReceipts() })
 
+        // 5 · Spending.
         card {
             label("Spent this month")
-            val value = text("—", 32f, Neo.TEXT, Neo.bold, bottomDp = 4)
-            val sub = muted("", 10)
-            val meter = MeterView(context).also { add(it, 6) }
+            val value = text("—", Type.DISPLAY, Neo.TEXT, Neo.bold, bottomDp = Space.XS)
+            val sub = muted("", Space.S)
+            val meter = MeterView(context).also { add(it, Space.S) }
             scope.launch {
                 val spent = g.ledger.spent("month")
                 val budget = g.budget.budget(null)
@@ -104,6 +107,20 @@ class HomeScreen(host: MainActivity) : Screen(host) {
             }
         }
 
+        card(accentTop = Neo.ACCENT) {
+            label("Ask Skynet")
+            val q = input("“kitna kharcha hua is mahine?”")
+            val answer = text("", Type.LEAD, Neo.TEXT, bottomDp = Space.M)
+            pop("Send", Style.LIGHT, compact = true, bottomDp = 0) {
+                val t = q.text.toString().trim()
+                if (t.isEmpty()) return@pop
+                answer.text = "…"
+                scope.launch {
+                    answer.text = g.router.handle(t) { question -> answer.text = "$question  → auto-yes (typed)"; "yes" }
+                }
+            }
+        }
+
         card {
             label("Automations")
             val list = column()
@@ -111,15 +128,48 @@ class HomeScreen(host: MainActivity) : Screen(host) {
             scope.launch {
                 g.ruleStore.observe().collect { rules ->
                     list.removeAllViews()
-                    if (rules.isEmpty()) list.muted("None yet. Try: “every day at 7 send good morning to Rahul”.")
-                    rules.take(3).forEach { r -> list.text("→  ${Describe.rule(r)}", 14f, bottomDp = 10) }
+                    if (rules.isEmpty()) list.emptyState("None yet. Try: “every day at 7 send good morning to Rahul”.")
+                    rules.take(3).forEach { r -> list.text("→  ${Describe.rule(r)}", Type.BODY, bottomDp = Space.M) }
                 }
             }
         }
         receiptsCard(this)
 
         text("Skynet ${com.skynet.jarvis.BuildConfig.VERSION_NAME}  ·  ${com.skynet.jarvis.core.Author.COPYRIGHT}",
-            11f, Neo.FAINT, bottomDp = 4).gravity = android.view.Gravity.CENTER
+            Type.LABEL, Neo.SUBTLE, bottomDp = Space.XS).gravity = android.view.Gravity.CENTER
+    }
+
+    private fun listenText() = when {
+        !JarvisService.running -> "Off — turn on to listen for “Convict”"
+        com.skynet.jarvis.voice.VoiceSession.conversationOpen -> "Conversation open — just speak"
+        else -> "Listening for “Convict”"
+    }
+
+    private fun gesturesText() = if (GestureService.running) "On — front camera, on the phone" else "Off"
+
+    /** The live task while one runs, otherwise the last receipt. Tap for all receipts. */
+    private fun happening(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
+        label("What's happening")
+        val headline = text("", Type.LEAD, Neo.TEXT, Neo.medium, bottomDp = Space.XS)
+        val detail = muted("", 0)
+        isClickable = true; isFocusable = true
+        setOnClickListener { host.openReceipts() }
+        scope.launch {
+            kotlinx.coroutines.flow.combine(com.skynet.jarvis.agent.TaskTracker.shared.state, g.coordinator.receipts.updates) { st, rs -> st.task to rs }
+                .collect { (task, receipts) ->
+                    val live = task?.takeIf { !it.phase.terminal && it.phase != com.skynet.jarvis.agent.Phase.LISTENING }
+                    val last = receipts.firstOrNull { !it.fast }
+                    val (h, d) = when {
+                        live != null -> glyphText("◐", Neo.ACCENT, live.title) to
+                            (if (live.steps.size > 1) "Working · ${live.doneCount} of ${live.steps.size} steps" else "Working…")
+                        last != null -> glyphText(com.skynet.jarvis.exec.ReceiptFormat.glyph(last.status), statusColor(last.status), last.title) to
+                            "${com.skynet.jarvis.exec.ReceiptFormat.headline(last)} · tap for all receipts"
+                        else -> glyphText("○", Neo.SUBTLE, "Nothing yet") to "Each request leaves a receipt: what you asked and what really happened."
+                    }
+                    headline.setIfChanged(h); detail.setIfChanged(d)
+                    contentDescription = "What's happening: $h. $d"
+                }
+        }
     }
 
     override fun onShown() {
@@ -135,7 +185,7 @@ class HomeScreen(host: MainActivity) : Screen(host) {
         val holder = LinearLayout(root.context).apply { orientation = LinearLayout.VERTICAL }
         root.addView(holder, LinearLayout.LayoutParams(-1, -2))
         val section = holder.column().apply { visibility = View.GONE }
-        section.label("For you", Neo.ACCENT, bottomDp = 10)
+        section.label("For you", Neo.ACCENT, bottomDp = Space.M)
         val list = section.column().apply { smoothList() }
         val rows = KeyedRows<Suggestion>(list, { it.id }) { s -> suggestionCard(list, s) }
         scope.launch {
@@ -156,8 +206,8 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 Suggestion.SOURCE_CALENDAR -> "Calendar"
                 else -> "Habit"
             }, Neo.MUTED)
-            text(s.title, 17f, Neo.TEXT, Neo.medium, bottomDp = 4)
-            muted(s.detail, 12)
+            text(s.title, Type.TITLE, Neo.TEXT, Neo.medium, bottomDp = Space.XS)
+            muted(s.detail, Space.M)
             val me = this
             fun act(choice: SuggestionEngine.Choice) {
                 scope.launch {
@@ -173,7 +223,7 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                     }
                 }
             }
-            pop("Do it", Style.PRIMARY, compact = true, bottomDp = 10) { act(SuggestionEngine.Choice.DO) }
+            pop("Do it", Style.PRIMARY, compact = true, bottomDp = Space.M) { act(SuggestionEngine.Choice.DO) }
             val more = buildList {
                 if (s.routine != null) add("Make it a routine" to SuggestionEngine.Choice.ROUTINE)
                 add("Not now" to SuggestionEngine.Choice.NOT_NOW)
@@ -188,7 +238,7 @@ class HomeScreen(host: MainActivity) : Screen(host) {
         label("Recent receipts")
         val list = column().apply { smoothList() }
         val rows = KeyedRows<com.skynet.jarvis.exec.Receipt>(list, { it.id }) { r -> receiptCard(host, r, flat = true, onDelete = null) }
-        val empty = muted("Nothing yet. Each request leaves a receipt: what you asked and what really happened.")
+        val empty = emptyState("Nothing yet. Each request leaves a receipt: what you asked and what really happened.")
         scope.launch {
             g.coordinator.receipts.updates.collect { all ->
                 val shown = all.filter { !it.fast }.take(3)

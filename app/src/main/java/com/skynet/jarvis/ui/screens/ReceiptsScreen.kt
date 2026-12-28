@@ -4,6 +4,8 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.emptyState
 import android.view.View
 import android.widget.LinearLayout
 import com.skynet.jarvis.exec.Receipt
@@ -44,25 +46,31 @@ class ReceiptsScreen(host: MainActivity) : Screen(host) {
             "Message text and typed text are never stored.", 14)
         val sink = g.coordinator.receipts
         lateinit var render: (List<Receipt>) -> Unit
+        // FR-42: up to 200 receipts, built 20 at a time (never every card at once).
+        val window = com.skynet.jarvis.ui.neo.ListWindow(pageSize = 20)
         // Filters sit above what they filter.
-        chips(listOf("All", "Needs a look", "Hide gestures"), filter) { filter = it; render(sink.recent()) }
+        chips(listOf("All", "Needs a look", "Hide gestures"), filter) { filter = it; window.reset(); render(sink.recent()) }
         pop("Clear all receipts", Style.SECONDARY, compact = true) {
             host.confirm("Clear all receipts?", "Deletes every receipt on this phone. Your rules, routines and history stay.", "Clear") {
                 g.memoryStore.clearReceipts(); host.toast("Receipts cleared")
             }
         }
         // Inside a holder: the screen's entrance cascade only touches top-level views.
-        val empty = column().muted("Nothing yet. Ask Skynet something and its receipt appears here.")
+        val empty = column().apply { emptyState("Nothing yet. Ask Skynet something and its receipt appears here.") }
         val list = column().apply { smoothList() }
         val rows = KeyedRows<Receipt>(list, { it.id }) { r -> receiptCard(host, r) { confirmDelete(it) } }
+        val more = pop("", Style.SECONDARY, compact = true, bottomDp = 0) { window.more(); render(sink.recent()) }
         render = { all ->
             val shown = when (filter) {
                 1 -> all.filter(ReceiptFormat::needsLook)
                 2 -> all.filter { !it.fast }
                 else -> all
             }
-            rows.submit(shown)
+            rows.submit(shown.take(window.visible(shown.size)))
             empty.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            val label = window.moreLabel(shown.size)
+            more.visibility = if (label == null) View.GONE else View.VISIBLE
+            if (label != null) more.label = label
         }
         scope.launch { sink.updates.collect { render(it) } }
     }
@@ -89,10 +97,10 @@ fun receiptCard(ctx: android.content.Context, r: Receipt, flat: Boolean = false,
         val body: LinearLayout.() -> Unit = {
             smoothLayout()
             label("${ReceiptFormat.glyph(r.status)}  ${ReceiptFormat.headline(r)}  ·  ${stamp.format(Date(r.startedAt))}", statusColor(r.status))
-            text(r.title, 15f, Neo.TEXT, Neo.medium, bottomDp = 2)
+            text(r.title, Type.LEAD, Neo.TEXT, Neo.medium, bottomDp = 2)
             val details = column {
                 if (r.steps.isNotEmpty()) mono(r.steps.joinToString("\n") { ReceiptFormat.step(it) }, 8)
-                r.handoff?.let { text("✋  $it", 13f, Neo.WARN, bottomDp = 6) }
+                r.handoff?.let { text("✋  $it", Type.SMALL, Neo.WARN, bottomDp = 6) }
                 r.reply?.takeIf { it.isNotBlank() }?.let { muted("Said: $it", 8) }
                 if (onDelete != null) pop("Delete", Style.SECONDARY, compact = true, bottomDp = 0) { onDelete(r) }
             }

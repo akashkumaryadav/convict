@@ -19,6 +19,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Power.init(this) // FR-43: battery accounting per feature (observes core/Resources; nothing scheduled)
         Notifications.createChannels(this)
         graph = Graph(this)
         Audit.init(this, AuditDatabase.get(this).dao(), graph.scope)

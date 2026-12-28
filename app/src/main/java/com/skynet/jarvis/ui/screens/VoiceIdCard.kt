@@ -4,6 +4,8 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
+import com.skynet.jarvis.ui.neo.title
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.LinearLayout
@@ -74,7 +76,7 @@ fun Screen.voiceIdCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
     }
     scope.launch { g.models.state.collect { renderStatus(it) } }
 
-    text("Check my voice for", 14f, Neo.TEXT, Neo.medium)
+    title("Check my voice for")
     val modes = VoiceIdMode.entries
     val modeHelp = muted("")
     fun helpFor(m: VoiceIdMode) = when (m) {
@@ -86,8 +88,8 @@ fun Screen.voiceIdCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
     modeHelp.text = helpFor(vid.mode)
 
     divider()
-    text("Enrol", 14f, Neo.TEXT, Neo.medium)
-    val prompt = text("", 20f, Neo.TEXT, Neo.heading, bottomDp = 4)
+    title("Enrol")
+    val prompt = text("", Type.H2, Neo.TEXT, Neo.heading, bottomDp = 4)
     val counter = muted("")
     val meter = MeterView(context).also { add(it, 8) }
     val feedback = muted("")
@@ -175,7 +177,7 @@ fun Screen.voiceIdCard(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
     pop("Start over", Style.SECONDARY, compact = true) { if (!busy) { takes.clear(); renderPrompt(); renderSave(); say(feedback, "Cleared.") } }
 
     divider()
-    text("Test", 14f, Neo.TEXT, Neo.medium)
+    title("Test")
     val result = muted("Say the phrase; you'll see the score against your threshold.")
     pop("Test my voice", Style.LIGHT, compact = true) {
         val p = vid.voicePrint

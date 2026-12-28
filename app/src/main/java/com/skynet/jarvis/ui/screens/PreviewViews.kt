@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Type
 import android.view.View
 import android.widget.LinearLayout
 import com.skynet.jarvis.exec.PreviewVerdict
@@ -39,7 +40,7 @@ fun LinearLayout.previewPanel(p: RulePreview) {
         muted(notes.joinToString("  ·  ").ifEmpty { " " }, 8).setPadding(Neo.dp(context, 22), 0, 0, 0)
     }
     when {
-        p.blockers.isNotEmpty() -> text("Fix first: " + p.blockers.joinToString(" "), 13f, Neo.CRIT, bottomDp = 0)
+        p.blockers.isNotEmpty() -> text("Fix first: " + p.blockers.joinToString(" "), Type.SMALL, Neo.CRIT_TEXT, bottomDp = 0)
         p.asksFirst -> muted("Steps marked “would ask first” read back and wait for your yes.", 0)
         else -> muted("Ready: every step can run as things are now.", 0)
     }
