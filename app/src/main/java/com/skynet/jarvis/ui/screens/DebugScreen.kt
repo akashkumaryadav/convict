@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.kicker
 import android.Manifest
 import android.content.Intent
 import android.os.Handler
@@ -74,7 +75,7 @@ class DebugScreen(host: MainActivity) : Screen(host) {
     private val main = Handler(Looper.getMainLooper())
 
     override fun build(root: LinearLayout): Unit = with(root) {
-        label("Debug mode")
+        kicker("Debug mode")
         h1("What's working")
         muted("Test each part on its own. Dry run is on by default — nothing gets performed.", 16)
         lateinit var content: LinearLayout

@@ -30,6 +30,15 @@ import com.skynet.jarvis.ui.neo.emptyState
 import com.skynet.jarvis.ui.neo.glyphText
 import com.skynet.jarvis.ui.neo.setIfChanged
 import com.skynet.jarvis.ui.neo.toggleRow
+import com.skynet.jarvis.ui.neo.emph
+import com.skynet.jarvis.ui.neo.handNote
+import com.skynet.jarvis.ui.neo.hero
+import com.skynet.jarvis.ui.neo.kicker
+import com.skynet.jarvis.ui.neo.modePills
+import com.skynet.jarvis.ui.neo.stats
+import com.skynet.jarvis.ui.neo.terminal
+import com.skynet.jarvis.ui.orb.OrbMode
+import com.skynet.jarvis.ui.orb.ParticleOrbView
 import com.skynet.jarvis.voice.JarvisService
 import kotlinx.coroutines.launch
 import android.view.View
@@ -47,11 +56,10 @@ class HomeScreen(host: MainActivity) : Screen(host) {
      * shortcuts → spending; then typed questions, automations and recent receipts.
      */
     override fun build(root: LinearLayout): Unit = with(root) {
-        label(greeting())
-        h1("Say “Convict”")
-        muted("or tap below  ·  English · हिन्दी · Hinglish", Space.L)
+        // 1 · The hero: the portfolio's Convict panel, live. The orb follows Skynet's state; tap it to talk.
+        hero(this)
 
-        // 1 · Status: what is on, as switches.
+        // 2 · Status: what is on, as switches.
         lateinit var listen: ToggleRow
         lateinit var gestures: ToggleRow
         card {
@@ -71,25 +79,23 @@ class HomeScreen(host: MainActivity) : Screen(host) {
         every(700) {
             listen.set(JarvisService.running); listen.subtitle(listenText())
             gestures.set(GestureService.running); gestures.subtitle(gesturesText())
+            orbFollow()
         }
 
-        // 2 · Talk.
-        pop("Tap to talk", bottomDp = Space.L) {
-            host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host, talk = true) }
-        }
+        // 3 · Ask (typed), high on the page.
+        askCard(this)
 
-        // 3 · What's happening.
-        happening(this)
+        // 4 · Proactive suggestions.
         forYou(this)
 
-        // 4 · Shortcuts.
+        // 5 · Shortcuts.
         label("Shortcuts")
         buttonRow("Gesture map" to { host.openGestures() }, "Memory" to { host.openMemory() }, "Receipts" to { host.openReceipts() })
 
-        // 5 · Spending.
+        // 6 · Spending.
         card {
             label("Spent this month")
-            val value = text("—", Type.DISPLAY, Neo.TEXT, Neo.bold, bottomDp = Space.XS)
+            val value = text("—", Type.DISPLAY, Neo.TEXT, Neo.heading, bottomDp = Space.XS)
             val sub = muted("", Space.S)
             val meter = MeterView(context).also { add(it, Space.S) }
             scope.launch {
@@ -103,20 +109,6 @@ class HomeScreen(host: MainActivity) : Screen(host) {
                 } else {
                     meter.visibility = android.view.View.GONE
                     sub.text = "No budget set — Money tab"
-                }
-            }
-        }
-
-        card(accentTop = Neo.ACCENT) {
-            label("Ask Skynet")
-            val q = input("“kitna kharcha hua is mahine?”")
-            val answer = text("", Type.LEAD, Neo.TEXT, bottomDp = Space.M)
-            pop("Send", Style.LIGHT, compact = true, bottomDp = 0) {
-                val t = q.text.toString().trim()
-                if (t.isEmpty()) return@pop
-                answer.text = "…"
-                scope.launch {
-                    answer.text = g.router.handle(t) { question -> answer.text = "$question  → auto-yes (typed)"; "yes" }
                 }
             }
         }
@@ -147,28 +139,77 @@ class HomeScreen(host: MainActivity) : Screen(host) {
 
     private fun gesturesText() = if (GestureService.running) "On — front camera, on the phone" else "Off"
 
-    /** The live task while one runs, otherwise the last receipt. Tap for all receipts. */
-    private fun happening(root: LinearLayout) = root.card(accentTop = Neo.ACCENT) {
-        label("What's happening")
-        val headline = text("", Type.LEAD, Neo.TEXT, Neo.medium, bottomDp = Space.XS)
-        val detail = muted("", 0)
-        isClickable = true; isFocusable = true
-        setOnClickListener { host.openReceipts() }
+    private var orb: ParticleOrbView? = null
+    private var setPill: ((Int) -> Unit)? = null
+    /** A mode you picked from the pills; kept until Skynet's own state changes. */
+    private var manualMode: OrbMode? = null
+    private var lastAuto: OrbMode? = null
+
+    /**
+     * The hero panel: kicker, serif headline, lede, the orb with its mode pills and hand-written hint, the
+     * "convict · …" terminal (what Skynet heard and did), and a serif stat row.
+     */
+    private fun hero(root: LinearLayout) = root.hero {
+        kicker("${greeting()} · on-device")
+        text(emph("Say *“Convict”*."), Type.HERO, Neo.TEXT, Neo.heading, tracking = Type.TRACK_HEADING, bottomDp = Space.S)
+            .apply { isAccessibilityHeading = true; contentDescription = "Say Convict" }
+        text(emph("Talk in English, हिन्दी or Hinglish. Wake word, speech, the AI and your hand gestures all run *on this phone*."),
+            Type.LEAD, Neo.MUTED, bottomDp = Space.S)
+
+        val o = ParticleOrbView(context).apply {
+            onTap = { host.withPermissions(arrayOf(Manifest.permission.RECORD_AUDIO)) { JarvisService.start(host, talk = true) } }
+        }
+        add(o, Space.S)
+        orb = o
+        setPill = modePills(OrbMode.entries.map { it.label }, o.mode.ordinal, { i ->
+            manualMode = OrbMode.entries[i]; o.mode = OrbMode.entries[i]; setPill?.invoke(i)
+        })
+        handNote("drag to spin · tap to talk", Space.L)
+
+        val term = terminal("convict · listening")
+        term.onType = { o.pulse(0.35f) }
+        term.view.isClickable = true
+        term.view.setOnClickListener { host.openReceipts() }
         scope.launch {
             kotlinx.coroutines.flow.combine(com.skynet.jarvis.agent.TaskTracker.shared.state, g.coordinator.receipts.updates) { st, rs -> st.task to rs }
                 .collect { (task, receipts) ->
-                    val live = task?.takeIf { !it.phase.terminal && it.phase != com.skynet.jarvis.agent.Phase.LISTENING }
-                    val last = receipts.firstOrNull { !it.fast }
-                    val (h, d) = when {
-                        live != null -> glyphText("◐", Neo.ACCENT, live.title) to
-                            (if (live.steps.size > 1) "Working · ${live.doneCount} of ${live.steps.size} steps" else "Working…")
-                        last != null -> glyphText(com.skynet.jarvis.exec.ReceiptFormat.glyph(last.status), statusColor(last.status), last.title) to
-                            "${com.skynet.jarvis.exec.ReceiptFormat.headline(last)} · tap for all receipts"
-                        else -> glyphText("○", Neo.SUBTLE, "Nothing yet") to "Each request leaves a receipt: what you asked and what really happened."
-                    }
-                    headline.setIfChanged(h); detail.setIfChanged(d)
-                    contentDescription = "What's happening: $h. $d"
+                    val line = TerminalLine.of(task, receipts.firstOrNull { !it.fast }, JarvisService.running)
+                    term.status(line.status)
+                    term.show(line.heard, line.badge, line.outcome)
+                    orbFollow()
                 }
+        }
+
+        val st = stats("—" to "spent this month", "—" to "automations", "100%" to "on-device AI", bottomDp = 0)
+        scope.launch {
+            val spent = g.ledger.spent("month")
+            st[0].set(Neo.rupees(spent))
+        }
+        scope.launch { g.ruleStore.observe().collect { st[1].set(it.size.toString()) } }
+    }
+
+    /** Points the orb at Skynet's state, unless you picked a shape since the state last changed. */
+    private fun orbFollow() {
+        val o = orb ?: return
+        val auto = OrbMode.of(com.skynet.jarvis.agent.TaskTracker.shared.assistant.value, JarvisService.running, GestureService.running)
+        if (auto != lastAuto) { lastAuto = auto; manualMode = null }
+        val want = manualMode ?: auto
+        o.mode = want
+        setPill?.invoke(want.ordinal)
+    }
+
+    private fun askCard(root: LinearLayout) = root.card {
+        label("Ask Skynet")
+        val q = input("“kitna kharcha hua is mahine?”")
+        val answer = text("", Type.LEAD, Neo.TEXT, bottomDp = Space.M).apply { visibility = View.GONE }
+        pop("Send", Style.PRIMARY, compact = true, bottomDp = 0) {
+            val t = q.text.toString().trim()
+            if (t.isEmpty()) return@pop
+            answer.visibility = View.VISIBLE
+            answer.text = "…"
+            scope.launch {
+                answer.text = g.router.handle(t) { question -> answer.text = "$question  → auto-yes (typed)"; "yes" }
+            }
         }
     }
 

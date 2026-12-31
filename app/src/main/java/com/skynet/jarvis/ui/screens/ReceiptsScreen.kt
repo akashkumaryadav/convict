@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.kicker
 import com.skynet.jarvis.ui.neo.Tokens.Type
 import com.skynet.jarvis.ui.neo.emptyState
 import android.view.View
@@ -40,7 +41,7 @@ class ReceiptsScreen(host: MainActivity) : Screen(host) {
     private var filter = 0
 
     override fun build(root: LinearLayout): Unit = with(root) {
-        label("Memory")
+        kicker("Memory")
         h1("Receipts")
         muted("What each request asked for and what really happened. On this phone only; kept 30 days, at most 200. " +
             "Message text and typed text are never stored.", 14)

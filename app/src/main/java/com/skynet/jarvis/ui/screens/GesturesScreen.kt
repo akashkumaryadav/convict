@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.kicker
 import com.skynet.jarvis.ui.neo.Tokens.Type
 import android.Manifest
 import android.app.AlertDialog
@@ -103,7 +104,7 @@ class GesturesScreen(
     override fun build(root: LinearLayout): Unit = with(root) {
         GestureMap.load(host)
         CustomGestureStore.load(host)
-        label("Gestures")
+        kicker("Gestures")
         h1("Gesture map")
         muted("Pick what each hand gesture does — everywhere, or only inside one app. " +
             "An app's own choice beats Global; anything unset uses the default.", 16)

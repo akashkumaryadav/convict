@@ -214,7 +214,7 @@ class MainActivity : ComponentActivity() {
         val (fill, stroke, ink) = when (p.tone) {
             PillTone.OFF -> Triple(Neo.BG, Neo.STROKE, Neo.MUTED)
             PillTone.ON -> Triple(Neo.ACCENT, Neo.ACCENT, Neo.BG)
-            PillTone.BUSY -> Triple(Neo.SURFACE_2, Neo.ACCENT, Neo.ACCENT)
+            PillTone.BUSY -> Triple(Neo.ACCENT_TINT, Neo.ACCENT_DEEP, Neo.ACCENT)
             PillTone.ATTENTION -> Triple(Neo.WARN, Neo.WARN, Neo.BG)
             PillTone.ERROR -> Triple(Neo.BG, Neo.CRIT, Neo.CRIT_TEXT)
         }
@@ -226,7 +226,7 @@ class MainActivity : ComponentActivity() {
         statusPill.text = p.text
         statusPill.contentDescription = "Status: " + p.text.substringAfter("  ")
         statusPill.setTextColor(ink)
-        statusPill.background = Neo.box(fill, stroke, 1, this)
+        statusPill.background = Neo.box(fill, stroke, 1, this, Tokens.Radius.PILL)
     }
 
     private fun header(): View = LinearLayout(this).apply {
@@ -234,11 +234,19 @@ class MainActivity : ComponentActivity() {
         gravity = Gravity.CENTER_VERTICAL
         val h = Neo.dp(context, Tokens.Space.XL); setPadding(h, Neo.dp(context, Tokens.Space.M), Neo.dp(context, Tokens.Space.S), Neo.dp(context, Tokens.Space.S))
         addView(TextView(context).apply {
-            text = "SKYNET"; textSize = 20f; typeface = Neo.heading; letterSpacing = 0.32f; setTextColor(Neo.TEXT)
+            // The portfolio's brand mark: serif name, a hairline, then a quiet tagline.
+            text = com.skynet.jarvis.ui.neo.emph("Skynet  *·*  ", Neo.ACCENT_DEEP)
+            append(android.text.SpannableString("on-device").apply {
+                setSpan(android.text.style.TypefaceSpan(Neo.body), 0, length, 0)
+                setSpan(android.text.style.AbsoluteSizeSpan(13, true), 0, length, 0)
+                setSpan(android.text.style.ForegroundColorSpan(Neo.SUBTLE), 0, length, 0)
+            })
+            textSize = 22f; typeface = Neo.heading; letterSpacing = -0.01f; setTextColor(Neo.TEXT)
             isAccessibilityHeading = true
+            contentDescription = "Skynet"
         }, LinearLayout.LayoutParams(0, -2, 1f))
         statusPill = TextView(context).apply {
-            textSize = Tokens.Type.MICRO; typeface = Neo.bold; letterSpacing = 0.16f
+            textSize = Tokens.Type.MICRO; typeface = Neo.bold; letterSpacing = 0.12f
             val p = Neo.dp(context, Tokens.Space.M); setPadding(p, Neo.dp(context, Tokens.Space.S), p, Neo.dp(context, Tokens.Space.S))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -276,7 +284,11 @@ class MainActivity : ComponentActivity() {
 
     private fun bottomBar(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        background = Neo.box(Neo.SURFACE, null, 0, context)
+        // A hairline above the tabs instead of a filled bar (the portfolio's nav: plain, with a copper underline).
+        background = android.graphics.drawable.LayerDrawable(arrayOf(
+            android.graphics.drawable.ColorDrawable(Neo.BG),
+            android.graphics.drawable.InsetDrawable(android.graphics.drawable.ColorDrawable(Neo.STROKE), 0, 0, 0, 0),
+        )).apply { setLayerHeight(1, Neo.dp(context, 1)) }
         tabs.forEachIndexed { i, (name, _) ->
             val cell = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -286,9 +298,9 @@ class MainActivity : ComponentActivity() {
                 minimumHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP + Tokens.Space.S)
             }
             val bar = View(context)
-            cell.addView(bar, LinearLayout.LayoutParams(Neo.dp(context, Tokens.Space.XL), Neo.dp(context, Tokens.Stroke.ACCENT_BAR_H)))
+            cell.addView(bar, LinearLayout.LayoutParams(Neo.dp(context, Tokens.Space.XXL), Neo.dp(context, Tokens.Stroke.ACCENT_BAR_H)))
             val tv = TextView(context).apply {
-                text = name.uppercase(); textSize = Tokens.Type.LABEL; typeface = Neo.bold; letterSpacing = 0.14f
+                text = name; textSize = Tokens.Type.SMALL; typeface = Neo.medium
                 gravity = Gravity.CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setPadding(0, Neo.dp(context, Tokens.Space.M), 0, Neo.dp(context, Tokens.Space.L))
@@ -334,14 +346,18 @@ class MainActivity : ComponentActivity() {
         screen.scope = CoroutineScope(Dispatchers.Main.immediate + job)
         current = screen
         currentIndex = index
-        tabViews.forEachIndexed { i, tv -> tv.setTextColor(if (i == index) Neo.TEXT else Neo.SUBTLE); (tv.parent as? View)?.isSelected = i == index }
+        tabViews.forEachIndexed { i, tv ->
+            tv.setTextColor(if (i == index) Neo.ACCENT else Neo.SUBTLE)
+            tv.typeface = if (i == index) Neo.bold else Neo.medium
+            (tv.parent as? View)?.isSelected = i == index
+        }
         FrameMonitor.screen = screen.frameTag
         tabBars.forEachIndexed { i, b ->
             val selected = i == index
             val wasSelected = (b.tag as? Boolean) == true
             b.tag = selected
-            b.setBackgroundColor(if (selected) Neo.ACCENT else android.graphics.Color.TRANSPARENT)
-            // The lime underline grows from its centre on the newly selected tab.
+            b.background = if (selected) Neo.box(Neo.ACCENT_DEEP, null, 0, this, Tokens.Stroke.ACCENT_BAR_H) else null
+            // The copper underline grows from its centre on the newly selected tab.
             if (selected && !wasSelected && Motion.enabled(this)) {
                 b.scaleX = 0f
                 b.animate().scaleX(1f).setDuration(Motion.MEDIUM).setInterpolator(Motion.EASE).start()

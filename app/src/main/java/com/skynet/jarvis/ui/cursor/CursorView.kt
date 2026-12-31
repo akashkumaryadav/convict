@@ -37,7 +37,7 @@ class CursorView(context: Context, private val c: CursorController) : View(conte
     }.also { val m = android.graphics.Matrix(); m.setScale(dp(1f), dp(1f)); it.transform(m) }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.ACCENT; style = Paint.Style.FILL }
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.ACCENT_BOTTOM; style = Paint.Style.FILL }
+    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.ACCENT_DEEP; style = Paint.Style.FILL }
     private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Neo.BG; style = Paint.Style.STROKE; strokeWidth = dp(1.25f); strokeJoin = Paint.Join.MITER
     }

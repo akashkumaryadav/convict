@@ -268,6 +268,19 @@ it loads only after a wake word and unloads after 2 idle minutes. Licence: 3D-Sp
 Apache-2.0 (trained on VoxCeleb, CC BY 4.0); not bundled in the APK. The download is SHA-256-pinned and
 refused until the hash is pinned in `ModelCatalog.VOICE_ID_SHA256`.
 
+## Look and feel (v0.10 "Ember")
+
+The app carries the design of the Convict section on the author's portfolio: a warm near-black ground
+lit by a copper glow, serif headings (Source Serif 4), Inter for text, copper kickers and one peach accent.
+Home opens on the **orb**: ~2,400 particles that morph between a sphere (listening), a torus knot
+(thinking), an open hand (gestures) and a phone (on-device), following what Skynet is doing. Drag to
+spin it, tap it to talk, or pick a shape from the pills. Below it, a terminal shows what Skynet last heard
+and what it did. The orb is drawn with plain Canvas (no GL), allocates nothing per frame, spins at half
+rate when idle, and **stops completely** after 20 s without a touch, when Home isn't visible, in battery
+saver, or when animations are off.
+Fonts: Inter, Source Serif 4 and Caveat, bundled under the SIL Open Font License 1.1
+(`app/src/main/assets/licenses/fonts_OFL.txt`).
+
 ## Battery
 
 Skynet doesn't run everything at once (Setup → **Battery**):

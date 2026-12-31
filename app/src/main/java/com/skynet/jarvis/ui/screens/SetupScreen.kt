@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.kicker
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -71,7 +72,7 @@ class SetupScreen(host: MainActivity) : Screen(host) {
     private var renderBanking: () -> Unit = {}
 
     override fun build(root: LinearLayout): Unit = with(root) {
-        label("Setup")
+        kicker("Setup")
         h1("Make it yours")
         muted("Everything below is one-time. Tap a section to open it.", Space.L)
 

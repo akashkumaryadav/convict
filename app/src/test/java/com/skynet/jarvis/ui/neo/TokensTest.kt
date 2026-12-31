@@ -40,16 +40,27 @@ class TokensTest {
 
     @Test fun touchTargetsAndMotionBudget() {
         assertEquals(48, Tokens.TOUCH_MIN_DP)
-        assertTrue(Tokens.Pop.DEPTH + Tokens.Pop.FACE_HEIGHT >= Tokens.TOUCH_MIN_DP)
-        assertTrue(Tokens.Pop.DEPTH_COMPACT + Tokens.Pop.FACE_HEIGHT_COMPACT >= Tokens.TOUCH_MIN_DP)
+        assertTrue(Tokens.Button.HEIGHT >= Tokens.TOUCH_MIN_DP)
+        assertTrue(Tokens.Button.HEIGHT_COMPACT >= Tokens.TOUCH_MIN_DP)
         assertTrue(Tokens.Motion.MEDIUM <= Tokens.Motion.MAX && Tokens.Motion.MAX == 260L)
         assertTrue(Tokens.Motion.SHORT < Tokens.Motion.MEDIUM)
     }
 
-    @Test fun cornersAreSharpExceptFloatingSurfaces() {
-        assertEquals(0, Tokens.Radius.CARD)
-        assertEquals(0, Tokens.Radius.BUTTON)
-        assertTrue(Tokens.Radius.FLOATING > 0)
+    @Test fun cornersAreSoftAndOrdered() {
+        // Ember: chips are pills; the hero is the roundest panel; buttons and inputs sit inside cards.
+        assertTrue(Tokens.Radius.BUTTON in 8..12 && Tokens.Radius.INPUT == Tokens.Radius.BUTTON)
+        assertTrue(Tokens.Radius.CARD > Tokens.Radius.BUTTON)
+        assertTrue(Tokens.Radius.HERO > Tokens.Radius.CARD)
+        assertTrue(Tokens.Radius.PILL >= 100)
         assertTrue(Tokens.Elevation.FLAT == 0 && Tokens.Elevation.FLOATING > 0)
+    }
+
+    @Test fun oneAccentFamilyAndTheOrbSleeps() {
+        // The accent is warm (red channel highest) and the emphasis ink is brighter than the fill.
+        fun r(c: Int) = (c shr 16) and 0xFF
+        fun g(c: Int) = (c shr 8) and 0xFF
+        assertTrue(r(Tokens.Accent.FACE) > g(Tokens.Accent.FACE))
+        assertTrue(Contrast.ratio(Tokens.Accent.EMPH, Tokens.Surface.BG) > Contrast.ratio(Tokens.Accent.FACE, Tokens.Surface.BG))
+        assertTrue(Tokens.Motion.ORB_IDLE_SLEEP_MS in 5_000L..60_000L)
     }
 }

@@ -25,11 +25,10 @@ class NeoToggle(ctx: Context) : View(ctx) {
     private val track = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = Neo.dp(ctx, Tokens.Stroke.HAIRLINE).toFloat() }
     private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Neo.BG }
     private val w = Neo.dp(ctx, 46)
     private val h = Neo.dp(ctx, 26)
     private val inset = Neo.dp(ctx, 4).toFloat()
-    private val depth = Neo.dp(ctx, 2).toFloat()
+    private val rect = android.graphics.RectF()
 
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
@@ -51,20 +50,24 @@ class NeoToggle(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
-        setMeasuredDimension(w + depth.toInt(), h + depth.toInt())
+        setMeasuredDimension(w, h)
 
     override fun onDraw(c: Canvas) {
-        val tw = w.toFloat(); val th = h.toFloat()
+        // A round pill: copper track + peach knob when on, quiet outlined track + muted knob when off.
+        val tw = w.toFloat(); val th = h.toFloat(); val r = th / 2
         val on = pos >= 0.5f
-        track.color = if (on) Neo.ACCENT_BOTTOM else Neo.SURFACE_2
-        edge.color = if (on) Neo.ACCENT else Tokens.Button.SECONDARY_BORDER
-        c.drawRect(0f, 0f, tw, th, track)
-        c.drawRect(0f, 0f, tw, th, edge)
+        rect.set(0f, 0f, tw, th)
+        track.color = if (on) Neo.ACCENT_DEEP else Neo.SURFACE_2
+        c.drawRoundRect(rect, r, r, track)
+        if (!on) {
+            edge.color = Tokens.Button.SECONDARY_BORDER
+            val e = edge.strokeWidth / 2
+            rect.inset(e, e); c.drawRoundRect(rect, r, r, edge)
+        }
         val size = th - 2 * inset
-        val left = inset + (tw - 2 * inset - size) * pos
-        c.drawRect(left + depth, inset + depth, left + size + depth, inset + size + depth, shadow)
+        val cx = inset + size / 2 + (tw - 2 * inset - size) * pos
         knob.color = if (on) Neo.ACCENT else Neo.MUTED
-        c.drawRect(left, inset, left + size, inset + size, knob)
+        c.drawCircle(cx, th / 2, size / 2, knob)
     }
 
     override fun onDetachedFromWindow() { anim?.cancel(); anim = null; super.onDetachedFromWindow() }

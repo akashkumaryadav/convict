@@ -4,6 +4,9 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.Tokens.Space
+import com.skynet.jarvis.ui.neo.quote
+import com.skynet.jarvis.ui.neo.kicker
 import com.skynet.jarvis.ui.neo.Tokens.Type
 import com.skynet.jarvis.ui.neo.title
 import com.skynet.jarvis.ui.neo.emptyState
@@ -53,9 +56,10 @@ class RulesScreen(host: MainActivity) : Screen(host) {
     private lateinit var editorHost: LinearLayout
 
     override fun build(root: LinearLayout): Unit = with(root) {
-        label("Automations")
+        kicker("Automations")
         h1("Rules")
-        muted("Describe what should happen — in English, Hindi or Hinglish.", 18)
+        muted("Describe what should happen — in English, Hindi or Hinglish.", Space.M)
+        quote("The AI only *writes* rules. A deterministic engine *runs* them — so automations are instant, reliable, and work without the model loaded.")
 
         card(accentTop = Neo.ACCENT) {
             label("New automation")

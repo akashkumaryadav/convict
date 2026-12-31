@@ -25,9 +25,10 @@ import com.skynet.jarvis.ui.neo.Tokens.Space
 import com.skynet.jarvis.ui.neo.Tokens.Type
 
 /**
- * Skynet's design language on Android views — a dark, high-contrast "neo-pop" style:
- * near-black canvas, sharp-cornered cards with hairline borders, condensed uppercase
- * headings with wide tracking, and 3D pop buttons (see [NeoPopButton]).
+ * Skynet's design language on Android views — "Ember", carried over from the Convict section of the
+ * author's portfolio: a warm near-black ground, soft-cornered cards with hairline borders, serif
+ * headings in sentence case, Inter for everything else, copper eyebrows, peach pill selection, and a
+ * monospace terminal for what Skynet heard and did (see [terminal], [HeroPanel] and the orb).
  *
  * Every value comes from [Tokens] (FR-44: one token set, JVM-tested for contrast and grid).
  * Data colors follow the dataviz rules: one validated blue for marks, status colors reserved and
@@ -50,8 +51,14 @@ object Neo {
 
     // Brand accent (buttons, selection) — not used for data marks.
     const val ACCENT = Tokens.Accent.FACE
-    const val ACCENT_RIGHT = Tokens.Accent.RIGHT
-    const val ACCENT_BOTTOM = Tokens.Accent.BOTTOM
+    /** Peach for emphasis inside text ("Convict", key words). */
+    const val ACCENT_EMPH = Tokens.Accent.EMPH
+    const val ACCENT_HOT = Tokens.Accent.HOT
+    /** Copper: quote rules, tab underline, toggle track. */
+    const val ACCENT_DEEP = Tokens.Accent.DEEP
+    const val ACCENT_TINT = Tokens.Accent.TINT
+    const val RULE = Tokens.Ink.RULE
+    const val TERMINAL = Tokens.Surface.TERMINAL
 
     // Data + status
     const val DATA = Tokens.Status.DATA
@@ -60,11 +67,43 @@ object Neo {
     const val SERIOUS = Tokens.Status.SERIOUS
     const val CRIT = Tokens.Status.CRIT
 
-    val heading: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-    val bold: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
-    val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    val body: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    // Typefaces: the bundled fonts once [init] has run (JarvisApp.onCreate), system faces before that.
+    // Hindi falls back to the system's Noto Sans Devanagari automatically.
+    /** Source Serif 4 SemiBold: titles and big numbers. */
+    @Volatile var heading: Typeface = Typeface.create("serif", Typeface.BOLD); private set
+    /** Source Serif 4 Medium Italic: quotes. */
+    @Volatile var quote: Typeface = Typeface.create("serif", Typeface.ITALIC); private set
+    /** Inter SemiBold. */
+    @Volatile var bold: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); private set
+    /** Inter Medium. */
+    @Volatile var medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); private set
+    /** Inter Regular. */
+    @Volatile var body: Typeface = Typeface.create("sans-serif", Typeface.NORMAL); private set
     val mono: Typeface = Typeface.MONOSPACE
+    /** Caveat: the hand-written hint under the orb. */
+    @Volatile var hand: Typeface = Typeface.create("casual", Typeface.NORMAL); private set
+
+    /** Loads the bundled fonts (≈ 1.6 MB, read lazily by the font cache). Safe to call more than once. */
+    fun init(ctx: Context) {
+        val r = ctx.applicationContext.resources
+        fun load(id: Int, fallback: Typeface) = runCatching { r.getFont(id) }.getOrDefault(fallback)
+        heading = load(com.skynet.jarvis.R.font.serif_semibold, heading)
+        quote = load(com.skynet.jarvis.R.font.serif_italic, quote)
+        bold = load(com.skynet.jarvis.R.font.inter_semibold, bold)
+        medium = load(com.skynet.jarvis.R.font.inter_medium, medium)
+        body = load(com.skynet.jarvis.R.font.inter_regular, body)
+        hand = load(com.skynet.jarvis.R.font.caveat_medium, hand)
+    }
+
+    fun face(f: Tokens.Face): Typeface = when (f) {
+        Tokens.Face.SERIF -> heading
+        Tokens.Face.SERIF_ITALIC -> quote
+        Tokens.Face.SANS -> body
+        Tokens.Face.SANS_MEDIUM -> medium
+        Tokens.Face.SANS_SEMIBOLD -> bold
+        Tokens.Face.MONO -> mono
+        Tokens.Face.HAND -> hand
+    }
 
     fun dp(ctx: Context, v: Number): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
@@ -79,12 +118,12 @@ object Neo {
         )
     }
 
-    /** A sharp-cornered box (Tokens.Radius.CARD); [radiusDp] only for floating surfaces. */
+    /** A soft-cornered box (Tokens.Radius.CARD by default); [Tokens.Radius.PILL] gives a fully round pill. */
     fun box(fill: Int, stroke: Int? = STROKE, strokeDp: Int = Tokens.Stroke.HAIRLINE, ctx: Context, radiusDp: Int = Tokens.Radius.CARD) =
         GradientDrawable().apply {
             setColor(fill)
             if (stroke != null) setStroke(dp(ctx, strokeDp), stroke)
-            if (radiusDp > 0) cornerRadius = dp(ctx, radiusDp).toFloat()
+            if (radiusDp > 0) cornerRadius = dp(ctx, minOf(radiusDp, 200)).toFloat()
         }
 
     fun rupees(v: Double): String {
@@ -125,14 +164,14 @@ fun ViewGroup.row(bottomDp: Int = Space.M, block: LinearLayout.() -> Unit): Line
         block()
     }.also { add(it, bottomDp) }
 
-/** Sharp-cornered surface card with a hairline border. */
+/** Soft-cornered surface card with a hairline border; [accentTop] draws a short rounded rule above the content. */
 fun ViewGroup.card(accentTop: Int? = null, block: LinearLayout.() -> Unit): LinearLayout =
     LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = Neo.box(Neo.SURFACE, Neo.STROKE, Tokens.Stroke.HAIRLINE, context)
         val p = Neo.dp(context, Space.L); setPadding(p, p, p, p)
         if (accentTop != null) {
-            addView(View(context).apply { setBackgroundColor(accentTop) },
+            addView(View(context).apply { background = Neo.box(accentTop, null, 0, context, Tokens.Stroke.ACCENT_BAR_H) },
                 LinearLayout.LayoutParams(Neo.dp(context, Tokens.Stroke.ACCENT_BAR_W), Neo.dp(context, Tokens.Stroke.ACCENT_BAR_H))
                     .apply { bottomMargin = Neo.dp(context, Space.M) })
         }
@@ -145,15 +184,21 @@ fun ViewGroup.text(
 ): TextView = TextView(context).apply {
     text = t; textSize = sizeSp; setTextColor(color); typeface = face
     isAllCaps = caps; letterSpacing = tracking
-    setLineSpacing(0f, Type.LINE)
+    setLineSpacing(0f, if (face == Neo.heading || face == Neo.quote) Type.LINE_TIGHT else Type.LINE)
+    if (face == Neo.heading) fontFeatureSettings = "lnum" // lining figures for big numbers
 }.also { add(it, bottomDp) }
 
-/** Tiny uppercase eyebrow label. */
+/** Tiny uppercase eyebrow label (card headers). */
 fun ViewGroup.label(t: String, color: Int = Neo.MUTED, bottomDp: Int = Space.S) =
-    text(t, Type.LABEL, color, Neo.bold, caps = true, tracking = 0.18f, bottomDp = bottomDp)
+    text(t, Type.LABEL, color, Neo.bold, caps = true, tracking = 0.16f, bottomDp = bottomDp)
 
-fun ViewGroup.h1(t: String, bottomDp: Int = Space.S) = text(t, Type.H1, Neo.TEXT, Neo.heading, caps = true, tracking = 0.04f, bottomDp = bottomDp)
-fun ViewGroup.h2(t: String, bottomDp: Int = Space.M) = text(t, Type.H2, Neo.TEXT, Neo.heading, caps = true, tracking = 0.08f, bottomDp = bottomDp)
+/** The portfolio's kicker: widely tracked copper capitals above a headline ("PERSONAL PROJECT · IN PROGRESS"). */
+fun ViewGroup.kicker(t: String, bottomDp: Int = Space.S) =
+    text(t, Type.LABEL, Neo.ACCENT, Neo.bold, caps = true, tracking = Type.TRACK_EYEBROW, bottomDp = bottomDp)
+
+/** Serif, sentence case, pulled-in tracking. */
+fun ViewGroup.h1(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.H1, Neo.TEXT, Neo.heading, tracking = Type.TRACK_HEADING, bottomDp = bottomDp)
+fun ViewGroup.h2(t: CharSequence, bottomDp: Int = Space.M) = text(t, Type.H2, Neo.TEXT, Neo.heading, tracking = Type.TRACK_HEADING, bottomDp = bottomDp)
 fun ViewGroup.muted(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.SMALL, Neo.MUTED, bottomDp = bottomDp)
 fun ViewGroup.mono(t: CharSequence, bottomDp: Int = Space.S) = text(t, Type.CAPTION, Neo.TEXT, Neo.mono, bottomDp = bottomDp)
 /** A row title inside a card ("Speech engine", "Conversation mode"). */
@@ -164,7 +209,7 @@ fun ViewGroup.input(hint: String, type: Int = InputType.TYPE_CLASS_TEXT): EditTe
     inputType = type
     setTextColor(Neo.TEXT); setHintTextColor(Neo.SUBTLE)
     textSize = Type.LEAD; typeface = Neo.body
-    background = Neo.box(Neo.SURFACE_2, Neo.STROKE, Tokens.Stroke.HAIRLINE, context)
+    background = Neo.box(Neo.SURFACE_2, Neo.STROKE, Tokens.Stroke.HAIRLINE, context, Tokens.Radius.INPUT)
     minHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP)
     val h = Neo.dp(context, Space.M); setPadding(h, h, h, h)
 }.also { add(it, Space.M) }
@@ -227,17 +272,18 @@ fun ViewGroup.chips(options: List<String>, selected: Int, onSelect: (Int) -> Uni
     val views = mutableListOf<TextView>()
     // The visible chip is ~34 dp tall; the touch target is the full 48 dp (transparent inset above and below).
     val inset = Neo.dp(context, (Tokens.TOUCH_MIN_DP - 34) / 2)
-    val padH = Neo.dp(context, Space.M + 2)
+    val padH = Neo.dp(context, Space.L)
     fun paint() = views.forEachIndexed { i, tv ->
         val on = i == current
         tv.setTextColor(if (on) Neo.BG else Neo.TEXT)
-        tv.background = InsetDrawable(Neo.box(if (on) Neo.ACCENT else Neo.SURFACE, if (on) Neo.ACCENT else Neo.STROKE, Tokens.Stroke.HAIRLINE, context), 0, inset, 0, inset)
+        tv.typeface = if (on) Neo.bold else Neo.medium
+        tv.background = InsetDrawable(Neo.box(if (on) Neo.ACCENT else Neo.SURFACE_2, null, 0, context, Tokens.Radius.PILL), 0, inset, 0, inset)
         tv.setPadding(padH, 0, padH, 0) // an InsetDrawable background replaces the padding with its insets
         tv.isSelected = on
     }
     options.forEachIndexed { i, o ->
         val tv = TextView(context).apply {
-            text = o; textSize = Type.LABEL; typeface = Neo.bold; isAllCaps = true; letterSpacing = 0.14f
+            text = o; textSize = Type.SMALL; typeface = Neo.medium
             gravity = Gravity.CENTER
             minHeight = Neo.dp(context, Tokens.TOUCH_MIN_DP); minWidth = Neo.dp(context, Tokens.TOUCH_MIN_DP)
             // selected = -1 means "action chips" (no persistent selection)
@@ -297,13 +343,13 @@ fun ViewGroup.toggleRow(
         minimumHeight = Neo.dp(ctx, Tokens.TOUCH_MIN_DP)
         isClickable = true; isFocusable = true
         background = android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(Neo.SURFACE_2), null, android.graphics.drawable.ColorDrawable(Color.WHITE))
+            android.content.res.ColorStateList.valueOf(Neo.ACCENT_TINT), null, android.graphics.drawable.ColorDrawable(Color.WHITE))
     }
     val left = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     left.addView(TextView(ctx).apply { text = title; setTextColor(Neo.TEXT); textSize = Type.LEAD; typeface = Neo.medium })
     val sub = subtitle?.let {
         TextView(ctx).apply {
-            text = it; setTextColor(Neo.MUTED); textSize = Type.CAPTION; setLineSpacing(0f, Type.LINE)
+            text = it; setTextColor(Neo.MUTED); textSize = Type.CAPTION; typeface = Neo.body; setLineSpacing(0f, Type.LINE)
             setPadding(0, Neo.dp(ctx, 2), 0, 0)
         }.also(left::addView)
     }
@@ -367,17 +413,17 @@ fun ViewGroup.section(title: String, summary: String, expanded: Boolean = false,
     val header = LinearLayout(ctx).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         minimumHeight = Neo.dp(ctx, Tokens.TOUCH_MIN_DP + Space.S)
-        background = Neo.box(Neo.SURFACE, Neo.STROKE, Tokens.Stroke.HAIRLINE, ctx)
+        background = Neo.box(Neo.SURFACE, Neo.STROKE, Tokens.Stroke.HAIRLINE, ctx, Tokens.Radius.CARD)
         val p = Neo.dp(ctx, Space.L); setPadding(p, Neo.dp(ctx, Space.M), p, Neo.dp(ctx, Space.M))
         isClickable = true; isFocusable = true
         isAccessibilityHeading = true
     }
     val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    texts.addView(TextView(ctx).apply { text = title; textSize = Type.H2; typeface = Neo.heading; isAllCaps = true; letterSpacing = 0.08f; setTextColor(Neo.TEXT) })
-    texts.addView(TextView(ctx).apply { text = summary; textSize = Type.CAPTION; setTextColor(Neo.MUTED); maxLines = 2 })
+    texts.addView(TextView(ctx).apply { text = title; textSize = Type.TITLE + 1; typeface = Neo.heading; letterSpacing = Type.TRACK_HEADING; setTextColor(Neo.TEXT) })
+    texts.addView(TextView(ctx).apply { text = summary; textSize = Type.CAPTION; typeface = Neo.body; setTextColor(Neo.MUTED); maxLines = 2; setPadding(0, Neo.dp(ctx, 2), 0, 0) })
     header.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
     val chevron = TextView(ctx).apply {
-        text = "+"; textSize = Type.H2; typeface = Neo.bold; setTextColor(Neo.ACCENT); gravity = Gravity.CENTER
+        text = "+"; textSize = Type.H2; typeface = Neo.body; setTextColor(Neo.ACCENT); gravity = Gravity.CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     header.addView(chevron, LinearLayout.LayoutParams(Neo.dp(ctx, Tokens.TOUCH_MIN_DP - Space.L), WRAP_CONTENT))

@@ -8,17 +8,16 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * 3D "pop" button: a flat face with a right and bottom edge, like a physical key.
- * Pressing plunges the face into its edges (the edges collapse), releasing pops it back.
+ * Skynet's button (the name is historical): a soft-cornered face in the portfolio's style — peach fill
+ * for the one primary action, an outlined face like "View on GitHub" for the rest. Labels are sentence
+ * case in Inter SemiBold. Pressing sinks the face slightly (scale 0.97) and deepens it; releasing springs back.
  */
 class NeoPopButton(
     ctx: Context,
@@ -27,11 +26,12 @@ class NeoPopButton(
     private val compact: Boolean = false,
 ) : View(ctx) {
 
-    enum class Style(val face: Int, val right: Int, val bottom: Int, val ink: Int, val border: Int?) {
-        PRIMARY(Neo.ACCENT, Neo.ACCENT_RIGHT, Neo.ACCENT_BOTTOM, Neo.BG, null),
-        SECONDARY(Tokens.Button.SECONDARY_FACE, Tokens.Button.SECONDARY_RIGHT, Tokens.Button.SECONDARY_BOTTOM, Neo.TEXT, Tokens.Button.SECONDARY_BORDER),
-        LIGHT(Tokens.Button.LIGHT_FACE, Tokens.Button.LIGHT_RIGHT, Tokens.Button.LIGHT_BOTTOM, Neo.BG, null),
-        DANGER(Tokens.Button.DANGER_FACE, Tokens.Button.DANGER_RIGHT, Tokens.Button.DANGER_BOTTOM, Neo.TEXT, null),
+    /** face, pressed face, ink, border (null = none). */
+    enum class Style(val face: Int, val pressed: Int, val ink: Int, val border: Int?) {
+        PRIMARY(Neo.ACCENT, 0xFFE08F66.toInt(), Neo.BG, null),
+        SECONDARY(Tokens.Button.SECONDARY_FACE, Tokens.Button.SECONDARY_PRESSED, Neo.TEXT, Tokens.Button.SECONDARY_BORDER),
+        LIGHT(Tokens.Button.LIGHT_FACE, 0xFFE2D9CE.toInt(), Neo.BG, null),
+        DANGER(Tokens.Button.DANGER_FACE, 0xFFA82425.toInt(), Neo.TEXT, null),
     }
 
     /** Setting the same text is free; a new text re-measures only if its width changed (no layout pass per poll). */
@@ -41,7 +41,7 @@ class NeoPopButton(
             field = v
             contentDescription = v
             val oldW = textW
-            shown = v.uppercase()
+            shown = v
             textPaint.textSize = baseTextSize
             textW = textPaint.measureText(shown)
             if (textW != oldW) requestLayout()
@@ -49,26 +49,24 @@ class NeoPopButton(
             invalidate()
         }
 
-    private val depth = Neo.dp(ctx, if (compact) Tokens.Pop.DEPTH_COMPACT else Tokens.Pop.DEPTH).toFloat()
-    private val padH = Neo.dp(ctx, if (compact) Tokens.Pop.PAD_H_COMPACT else Tokens.Pop.PAD_H)
-    private val faceH = Neo.dp(ctx, if (compact) Tokens.Pop.FACE_HEIGHT_COMPACT else Tokens.Pop.FACE_HEIGHT)
+    private val padH = Neo.dp(ctx, if (compact) Tokens.Button.PAD_H_COMPACT else Tokens.Button.PAD_H)
+    private val faceH = Neo.dp(ctx, if (compact) Tokens.Button.HEIGHT_COMPACT else Tokens.Button.HEIGHT)
+    private val radius = Neo.dp(ctx, Tokens.Radius.BUTTON).toFloat()
     private var press = 0f
     private var anim: ValueAnimator? = null
 
     private val facePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = Neo.dp(ctx, 1).toFloat() }
     private val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Neo.bold
         // sp, so the label follows the phone's font size; the face grows with it (no clipping).
         textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
-            if (compact) Tokens.Type.CAPTION else Tokens.Type.BODY, ctx.resources.displayMetrics)
-        letterSpacing = 0.14f
+            if (compact) Tokens.Type.SMALL + 1 else Tokens.Type.LEAD + 1, ctx.resources.displayMetrics)
         textAlign = Paint.Align.CENTER
     }
-    private val path = Path()
-    /** The drawn (uppercase) label and its width: computed when the label changes, never in onDraw. */
-    private var shown = label.uppercase()
+    private val rect = android.graphics.RectF()
+    /** The drawn label and its width: computed when the label changes, never in onDraw. */
+    private var shown = label
     private var textW = textPaint.measureText(shown)
     private val baseTextSize = textPaint.textSize
     private val textH = textPaint.fontMetrics.let { it.descent - it.ascent }
@@ -79,7 +77,7 @@ class NeoPopButton(
 
     private fun fit(w: Int) {
         textPaint.textSize = baseTextSize
-        val room = w - depth - padH / 2f
+        val room = w - padH / 2f
         var tw = textPaint.measureText(shown)
         if (room > 0 && tw > room) {
             textPaint.textSize = baseTextSize * maxOf(0.7f, room / tw)
@@ -95,40 +93,31 @@ class NeoPopButton(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredW = (textW + padH + depth).toInt()
-        // ≥ 48 dp including the edge (Tokens.TOUCH_MIN_DP); taller when a large font scale needs it.
-        val desiredH = (maxOf(faceH.toFloat(), textH + padH / 2f) + depth).toInt()
+        val desiredW = (textW + padH * 2).toInt()
+        // ≥ 48 dp (Tokens.TOUCH_MIN_DP); taller when a large font scale needs it.
+        val desiredH = maxOf(faceH.toFloat(), textH + padH / 2f).toInt()
         setMeasuredDimension(resolveSize(desiredW, widthMeasureSpec), resolveSize(desiredH, heightMeasureSpec))
     }
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat(); val d = depth
-        val o = d * press // how far the face has sunk
+        val w = width.toFloat(); val h = height.toFloat()
         val a = if (isEnabled) 255 else 90
-
-        // Right edge
-        edgePaint.color = style.right; edgePaint.alpha = a
-        path.reset()
-        path.moveTo(w - d + o, o); path.lineTo(w, d); path.lineTo(w, h); path.lineTo(w - d + o, h - d + o); path.close()
-        canvas.drawPath(path, edgePaint)
-        // Bottom edge
-        edgePaint.color = style.bottom; edgePaint.alpha = a
-        path.reset()
-        path.moveTo(o, h - d + o); path.lineTo(w - d + o, h - d + o); path.lineTo(w, h); path.lineTo(d, h); path.close()
-        canvas.drawPath(path, edgePaint)
-        // Face
-        facePaint.color = style.face; facePaint.alpha = a
-        canvas.drawRect(o, o, w - d + o, h - d + o, facePaint)
+        val s = 1f - 0.03f * press
+        canvas.save()
+        canvas.scale(s, s, w / 2, h / 2)
+        rect.set(0f, 0f, w, h)
+        facePaint.color = if (press > 0.5f) style.pressed else style.face; facePaint.alpha = a
+        canvas.drawRoundRect(rect, radius, radius, facePaint)
         style.border?.let {
             borderPaint.color = it; borderPaint.alpha = a
-            val s = borderPaint.strokeWidth / 2
-            canvas.drawRect(o + s, o + s, w - d + o - s, h - d + o - s, borderPaint)
+            val b = borderPaint.strokeWidth / 2
+            rect.inset(b, b)
+            canvas.drawRoundRect(rect, radius, radius, borderPaint)
         }
-        // Label
         textPaint.color = style.ink; textPaint.alpha = a
-        val cx = (w - d) / 2 + o
-        val cy = (h - d) / 2 + o - (textPaint.descent() + textPaint.ascent()) / 2
-        canvas.drawText(drawn, 0, drawn.length, cx, cy, textPaint)
+        val cy = h / 2 - (textPaint.descent() + textPaint.ascent()) / 2
+        canvas.drawText(drawn, 0, drawn.length, w / 2, cy, textPaint)
+        canvas.restore()
     }
 
     private fun animateTo(target: Float, then: (() -> Unit)? = null) {

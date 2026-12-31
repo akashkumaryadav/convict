@@ -19,6 +19,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        com.skynet.jarvis.ui.neo.Neo.init(this) // bundled fonts (Ember design language)
         Power.init(this) // FR-43: battery accounting per feature (observes core/Resources; nothing scheduled)
         Notifications.createChannels(this)
         graph = Graph(this)

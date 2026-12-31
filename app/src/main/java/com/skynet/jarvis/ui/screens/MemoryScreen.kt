@@ -4,6 +4,7 @@
  */
 package com.skynet.jarvis.ui.screens
 
+import com.skynet.jarvis.ui.neo.kicker
 import com.skynet.jarvis.ui.neo.Tokens.Type
 import com.skynet.jarvis.ui.neo.emptyState
 import com.skynet.jarvis.ui.neo.pagedList
@@ -46,7 +47,7 @@ class MemoryScreen(host: MainActivity) : Screen(host) {
     private val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault())
 
     override fun build(root: LinearLayout): Unit = with(root) {
-        label("Your data")
+        kicker("Your data")
         h1("Memory")
         muted("What Skynet remembers, all on this phone. Correct anything, or delete it.", 18)
         people(this)
